@@ -6,6 +6,7 @@
 package app.noir.cli
 
 import app.noir.core.Category
+import app.noir.core.IgnoreRules
 import app.noir.core.Lang
 import app.noir.core.localized
 import com.google.gson.GsonBuilder
@@ -138,6 +139,56 @@ internal fun readReport(path: String): ReportSnapshot {
         apps = parsed,
         minScore = env.get("minScore")?.takeIf { !it.isJsonNull }?.asInt,
         limit = env.get("limit")?.takeIf { !it.isJsonNull }?.asInt
+    )
+}
+
+/** An APK path or a directory of APKs, as opposed to a report.json. */
+internal fun apkInputFiles(path: String): List<File>? {
+    val file = File(path)
+    if (file.isFile && file.extension.equals("apk", ignoreCase = true)) return listOf(file)
+    if (file.isDirectory && !File(file, "report.json").isFile) {
+        val apks = file.walkTopDown()
+            .filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+            .sortedBy { it.path }
+            .toList()
+        if (apks.isNotEmpty()) return apks
+    }
+    return null
+}
+
+/**
+ * Audits APK files offline and turns the result into the snapshot shape the
+ * report diff already understands, so `noir diff old.apk new.apk` can show what
+ * an app update added without a connected device.
+ */
+internal fun apkSnapshot(path: String, files: List<File>, ignore: IgnoreRules = IgnoreRules.EMPTY): ReportSnapshot {
+    val audit = auditApks(files, ignore, minScore = 0, limit = 10_000)
+    require(audit.apps.isNotEmpty()) {
+        "could not parse AndroidManifest.xml from the APK(s) in $path"
+    }
+    val apps = audit.apps.associate { app ->
+        app.pkg to ReportApp(
+            pkg = app.pkg,
+            score = app.score,
+            category = app.category.localized(Lang.ZH),
+            permissions = app.permissions.sorted(),
+            endpoints = app.endpoints.sorted(),
+            categoryKey = app.category.name
+        )
+    }
+    val label = if (apps.size == 1) {
+        val pkg = apps.keys.first()
+        val version = audit.versions[pkg]
+        if (version.isNullOrBlank()) pkg else "$pkg $version"
+    } else {
+        "${apps.size} APKs"
+    }
+    return ReportSnapshot(
+        path = File(path).absolutePath,
+        device = label,
+        tool = "NOIR $VERSION",
+        generated = java.time.OffsetDateTime.now().toString(),
+        apps = apps
     )
 }
 

@@ -41,16 +41,18 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 
-private val VERSION: String =
+internal val VERSION: String =
     Guidance::class.java.`package`?.implementationVersion ?: "0.1.0-dev"
 
 private val BOOLEAN_FLAGS = setOf(
     "apply", "yes", "verbose", "help", "about", "version", "ascii", "color", "no-color",
-    "quiet", "no-clear", "all", "purge", "json", "fail-on-regression", "user-only", "full"
+    "quiet", "no-clear", "all", "purge", "json", "fail-on-regression", "user-only", "full",
+    "clear"
 )
 
 private val VALUE_FLAGS = setOf(
-    "serial", "out", "min", "limit", "only", "ignore", "format", "report", "adb", "jadx", "top", "jobs", "lang"
+    "serial", "out", "min", "limit", "only", "ignore", "format", "report", "adb", "jadx",
+    "top", "jobs", "lang", "fail-on-score"
 )
 
 private val ALL_OPTIONS = BOOLEAN_FLAGS + VALUE_FLAGS
@@ -175,6 +177,7 @@ private fun runMain(args: Array<String>) {
         "report" -> cmdReport(commandArgs)
         "explain" -> cmdExplain(commandArgs)
         "diff" -> cmdDiff(commandArgs)
+        "history" -> cmdHistory(commandArgs)
         "auto" -> cmdAuto(commandArgs)
         "ui" -> cmdUi(commandArgs)
         "deep" -> cmdDeep(commandArgs)
@@ -221,9 +224,10 @@ private fun usage() {
           noir devices [--json]               list connected devices
           noir scan [options]                 inventory apps, permissions and endpoints
           noir apk <file|dir> [options]       audit APK files without a device
-          noir report <dir|report.json>       re-render MD / HTML / CSV from a report
+          noir report <dir|report.json>       re-render MD / HTML / CSV / SARIF / JUnit
           noir explain [package...]           explain one or more apps from a report
-          noir diff <old> <new> [options]     compare two report.json files
+          noir diff <old> <new> [options]     compare two reports, or two APKs, offline
+          noir history [options]              scan trends and what changed since last time
           noir auto [options]                 scan + classify + plan
           noir ui [options]                   same, rendered as a dashboard
           noir deep <package> [options]       pull one APK, run jadx, grep for red flags
@@ -238,7 +242,8 @@ private fun usage() {
           --only <regex>     restrict scanning to matching package names
           --ignore <file>    ignore packages/hosts listed in a file
           --user-only        skip system apps
-          --format <list>    report formats: md,html,csv (default: all)
+          --format <list>    report formats: md,html,csv,sarif,junit (default: md,html,csv)
+          --fail-on-score <n> exit 1 when any reported app reaches this score
           --report <dir>     report directory for explain (default: noir-out)
           --adb <path>       override adb binary
           --jadx <path>      override jadx binary
@@ -256,6 +261,13 @@ private fun usage() {
         diff:
           --json                  emit a machine-readable diff
           --fail-on-regression    exit 1 when apps, scores, permissions or endpoints increase
+          --ignore <file>         ignore packages/hosts when comparing APKs
+
+        history:
+          --serial <id>     only this device (substring match)
+          --limit <n>       how many scans to show (default: 20)
+          --json            emit machine-readable history and the latest diff
+          --clear           delete stored history snapshots
 
         auto / deepscan:
           --apply            execute the safe, reversible app-ops actions
@@ -425,13 +437,17 @@ internal data class ScanResult(
     val paths: Map<String, String>,
     val meta: ReportMeta,
     val adb: Adb,
-    val ignore: IgnoreRules = IgnoreRules.EMPTY
+    val ignore: IgnoreRules = IgnoreRules.EMPTY,
+    /** Unfiltered by --min/--limit, so history reflects the whole device. */
+    val allApps: List<AppEntry> = apps
 )
 
 private fun cmdScan(raw: List<String>) {
     val args = Args(raw)
     val result = performScan(args)
-    writeReports(result, emptyList())
+    val formats = parseFormats(args)
+    val gate = scoreGate(args)
+    writeReports(result, emptyList(), formats, gate)
 
     println()
     println("%5s  %-12s %-10s %-44s %s".format("SCORE", "CATEGORY", "VENDOR", "PACKAGE", "PERM/UPLOAD/CMD"))
@@ -445,6 +461,7 @@ private fun cmdScan(raw: List<String>) {
     }
     println()
     println(Tui.clip("[+] ${result.outDir.absolutePath}", ascii = ASCII))
+    enforceScoreGate(result.apps, args)
 }
 
 private fun cmdApk(raw: List<String>) {
@@ -478,6 +495,8 @@ private fun cmdApk(raw: List<String>) {
     val ignore = args.value("ignore")?.let(::loadIgnore) ?: IgnoreRules.EMPTY
     val minScore = intOption(args, "min", 0, 0)
     val limit = intOption(args, "limit", 500, 0)
+    val formats = parseFormats(args)
+    val gate = scoreGate(args)
     val audit = auditApks(files, ignore, minScore, limit)
     if (audit.files == 0) {
         throw NoirException(
@@ -501,7 +520,7 @@ private fun cmdApk(raw: List<String>) {
     )
     val device = Device("apk", "offline", input.name, "apk")
     val recommendations = Advisor.advise(audit.apps, LANG)
-    writeReportFiles(outDir, device, audit.apps, recommendations, meta, ignore)
+    writeReportFiles(outDir, device, audit.apps, recommendations, meta, ignore, formats, gate)
 
     println()
     println("%5s  %-12s %-10s %-44s %s".format("SCORE", "CATEGORY", "VENDOR", "PACKAGE", "PERM/UPLOAD/CMD"))
@@ -521,6 +540,7 @@ private fun cmdApk(raw: List<String>) {
         )
     )
     println(Tui.clip("[+] ${outDir.absolutePath}", ascii = ASCII))
+    enforceScoreGate(audit.apps, args)
 }
 
 private fun cmdExplain(raw: List<String>) {
@@ -618,27 +638,8 @@ private fun cmdReport(raw: List<String>) {
         )
     }
 
-    val requested = (args.value("format") ?: "md,html,csv")
-        .split(',')
-        .map { it.trim().lowercase() }
-        .filter { it.isNotEmpty() }
-    val formats = requested.map {
-        when (it) {
-            "md", "markdown" -> "md"
-            "html" -> "html"
-            "csv" -> "csv"
-            else -> throw NoirException(
-                t("不支持的格式：$it", "unsupported format: $it"),
-                t("可选格式：md, html, csv。", "Available formats: md, html, csv.")
-            )
-        }
-    }.toSet()
-    if (formats.isEmpty()) {
-        throw NoirException(
-            t("至少选择一种格式。", "choose at least one format."),
-            t("例如 --format md,html。", "For example --format md,html.")
-        )
-    }
+    val formats = parseFormats(args)
+    val gate = scoreGate(args)
 
     val data = try {
         readFullReport(reportFile.path)
@@ -672,7 +673,20 @@ private fun cmdReport(raw: List<String>) {
             written += it
         }
     }
+    if ("sarif" in formats) {
+        File(outDir, "report.sarif").also {
+            it.writeText(sarifReport(data.device, data.apps, data.meta))
+            written += it
+        }
+    }
+    if ("junit" in formats) {
+        File(outDir, "report.junit.xml").also {
+            it.writeText(junitReport(data.device, data.apps, data.meta, gate))
+            written += it
+        }
+    }
     written.forEach { println("[+] ${it.path}") }
+    enforceScoreGate(data.apps, args)
 }
 
 private fun cmdDiff(raw: List<String>) {
@@ -680,12 +694,12 @@ private fun cmdDiff(raw: List<String>) {
     if (args.positional.size != 2) {
         throw NoirException(
             t(
-                "用法：noir diff <old-report.json> <new-report.json>",
-                "usage: noir diff <old-report.json> <new-report.json>"
+                "用法：noir diff <old> <new>",
+                "usage: noir diff <old> <new>"
             ),
             t(
-                "也可以直接传两个扫描输出目录，例如 noir diff noir-out-old noir-out-new。",
-                "You can also pass two scan output directories, e.g. noir diff noir-out-old noir-out-new."
+                "两个参数可以是 report.json / 扫描目录，也可以是 APK 文件或 APK 目录。",
+                "Each argument can be a report.json / scan directory, or an APK file / APK directory."
             )
         )
     }
@@ -695,31 +709,92 @@ private fun cmdDiff(raw: List<String>) {
         return if (file.isDirectory) File(file, "report.json") else file
     }
 
-    val oldFile = reportFile(args.positional[0])
-    val newFile = reportFile(args.positional[1])
-    if (!oldFile.isFile) {
-        throw NoirException(
-            t("找不到旧报告：${oldFile.path}", "old report not found: ${oldFile.path}"),
-            t("先运行 noir scan --out <dir>。", "Run noir scan --out <dir> first.")
-        )
-    }
-    if (!newFile.isFile) {
-        throw NoirException(
-            t("找不到新报告：${newFile.path}", "new report not found: ${newFile.path}"),
-            t("先运行 noir scan --out <dir>。", "Run noir scan --out <dir> first.")
-        )
+    val oldArg = args.positional[0]
+    val newArg = args.positional[1]
+    val oldApk = apkInputFiles(oldArg)
+    val newApk = apkInputFiles(newArg)
+    val ignore = args.value("ignore")?.let(::loadIgnore) ?: IgnoreRules.EMPTY
+
+    val oldSnapshot: ReportSnapshot
+    val newSnapshot: ReportSnapshot
+    if (oldApk != null || newApk != null) {
+        if (oldApk == null || newApk == null) {
+            throw NoirException(
+                t("不能把报告和 APK 混着对比。", "cannot compare a report with an APK."),
+                t(
+                    "两边都传 APK/APK 目录，或两边都传 report.json/扫描目录。",
+                    "Pass APK/APK directory on both sides, or report.json/scan directory on both sides."
+                )
+            )
+        }
+        fun audit(path: String, files: List<File>): ReportSnapshot = try {
+            apkSnapshot(path, files, ignore)
+        } catch (e: Exception) {
+            throw NoirException(
+                t("APK 解析失败：${e.message}", "could not parse APK: ${e.message}"),
+                t(
+                    "确认传入的是完整 APK，而不是 split/config 资源包。",
+                    "Make sure these are complete APKs, not split/config resource packages."
+                )
+            )
+        }
+        oldSnapshot = audit(oldArg, oldApk)
+        newSnapshot = audit(newArg, newApk)
+    } else {
+        val oldFile = reportFile(oldArg)
+        val newFile = reportFile(newArg)
+        if (!oldFile.isFile) {
+            throw NoirException(
+                t("找不到旧报告：${oldFile.path}", "old report not found: ${oldFile.path}"),
+                t("先运行 noir scan --out <dir>。", "Run noir scan --out <dir> first.")
+            )
+        }
+        if (!newFile.isFile) {
+            throw NoirException(
+                t("找不到新报告：${newFile.path}", "new report not found: ${newFile.path}"),
+                t("先运行 noir scan --out <dir>。", "Run noir scan --out <dir> first.")
+            )
+        }
+        oldSnapshot = readReport(oldFile.path)
+        newSnapshot = readReport(newFile.path)
     }
 
-    val result = diffReports(readReport(oldFile.path), readReport(newFile.path))
+    val result = diffReports(oldSnapshot, newSnapshot)
     println(if (args.flag("json")) renderDiffJson(result) else renderDiff(result))
     if (args.flag("fail-on-regression") && result.regressions) exitProcess(1)
+}
+
+private fun cmdHistory(raw: List<String>) {
+    val args = Args(raw)
+    val serial = args.value("serial")
+    if (args.flag("clear")) {
+        val removed = clearHistory(serial)
+        println(
+            t(
+                "已删除 $removed 条历史记录。",
+                "removed $removed history snapshot(s)."
+            )
+        )
+        return
+    }
+    val limit = intOption(args, "limit", 20, 1)
+    val entries = loadHistory(serial).take(limit)
+    if (entries.isEmpty()) {
+        if (args.flag("json")) {
+            println(renderHistoryJson(emptyList()))
+        } else {
+            println(t("还没有扫描历史。先运行 noir scan。", "no scan history yet; run noir scan first."))
+        }
+        return
+    }
+    println(if (args.flag("json")) renderHistoryJson(entries) else renderHistory(entries))
 }
 
 private fun cmdAuto(raw: List<String>) {
     val args = Args(raw)
     val result = performScan(args)
     val recommendations = effectiveRecommendations(result.adb, result, Advisor.advise(result.apps, LANG))
-    writeReports(result, recommendations)
+    writeReports(result, recommendations, parseFormats(args))
 
     println()
     print(renderDashboard(args, result, recommendations))
@@ -775,7 +850,7 @@ private fun cmdUi(raw: List<String>) {
     val args = Args(raw)
     val result = performScan(args)
     val recommendations = effectiveRecommendations(result.adb, result, Advisor.advise(result.apps, LANG))
-    writeReports(result, recommendations)
+    writeReports(result, recommendations, parseFormats(args))
 
     if (!args.flag("no-clear") && System.console() != null) {
         print("\u001b[2J\u001b[H")
@@ -1231,7 +1306,7 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
         say("[*] all endpoints served from cache")
     }
 
-    val apps = candidates.map { (pkg, m) ->
+    val scored = candidates.map { (pkg, m) ->
         val perms = m.perms.filter { it in Rules.SENSITIVE }
         val urls = ignore.filterEndpoints(endpoints[pkg].orEmpty())
         AppEntry(
@@ -1247,12 +1322,13 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
             vendor = Classifier.vendor(pkg, urls),
             sharedUid = m.sharedUser
         )
-    }
+    }.sortedByDescending { it.score }
+
+    val apps = scored
         .filter { it.score >= minScore }
-        .sortedByDescending { it.score }
         .take(limit)
 
-    return ScanResult(device, apps, outDir, android, paths.size, paths, reportMeta, adb, ignore)
+    return ScanResult(device, apps, outDir, android, paths.size, paths, reportMeta, adb, ignore, scored)
 }
 
 private fun readReportMeta(adb: Adb, device: Device, android: String): ReportMeta {
@@ -1283,28 +1359,55 @@ private fun writeReportFiles(
     apps: List<AppEntry>,
     recommendations: List<Recommendation>,
     meta: ReportMeta,
-    ignore: IgnoreRules
+    ignore: IgnoreRules,
+    formats: Set<String> = DEFAULT_FORMATS,
+    failOnScore: Int? = null
 ) {
     File(outDir, "report.json").writeText(
         Report.json(device, apps, recommendations, meta, LANG)
     )
-    File(outDir, "report.md").writeText(
-        Report.markdown(device, apps, recommendations, meta, LANG)
-    )
-    File(outDir, "report.html").writeText(
-        Report.html(device, apps, recommendations, meta, LANG)
-    )
-    File(outDir, "report.csv").writeText(
-        Report.csv(device, apps, meta, LANG)
-    )
+    if ("md" in formats) {
+        File(outDir, "report.md").writeText(
+            Report.markdown(device, apps, recommendations, meta, LANG)
+        )
+    }
+    if ("html" in formats) {
+        File(outDir, "report.html").writeText(
+            Report.html(device, apps, recommendations, meta, LANG)
+        )
+    }
+    if ("csv" in formats) {
+        File(outDir, "report.csv").writeText(
+            Report.csv(device, apps, meta, LANG)
+        )
+    }
+    if ("sarif" in formats) {
+        File(outDir, "report.sarif").writeText(
+            sarifReport(device, apps, meta)
+        )
+    }
+    if ("junit" in formats) {
+        File(outDir, "report.junit.xml").writeText(
+            junitReport(device, apps, meta, failOnScore)
+        )
+    }
     if (!ignore.isEmpty) {
         File(outDir, "ignore.txt").writeText(ignore.render())
     }
     writeDomainFiles(outDir, apps)
 }
 
-private fun writeReports(result: ScanResult, recommendations: List<Recommendation>) {
-    writeReportFiles(result.outDir, result.device, result.apps, recommendations, result.meta, result.ignore)
+private fun writeReports(
+    result: ScanResult,
+    recommendations: List<Recommendation>,
+    formats: Set<String> = DEFAULT_FORMATS,
+    failOnScore: Int? = null
+) {
+    writeReportFiles(
+        result.outDir, result.device, result.apps, recommendations, result.meta,
+        result.ignore, formats, failOnScore
+    )
+    recordHistory(result.device, result.allApps, result.meta)
     val effective = effectiveActions(result.adb, result, recommendations)
     File(result.outDir, "plan.txt").writeText(
         effective.joinToString("\n") { it.setCommand(result.meta.user) } + if (effective.isEmpty()) "" else "\n"
@@ -1649,7 +1752,7 @@ private fun cmdDeepScan(raw: List<String>) {
     val adb = connectAdb(args)
     val all = args.flag("all")
     val scan = performScan(args, if (all) Int.MAX_VALUE else null)
-    writeReports(scan, emptyList())
+    writeReports(scan, emptyList(), parseFormats(args))
     val outDir = File(scan.outDir, "deepscan").apply { mkdirs() }
 
     val top = intOption(args, "top", 15, 1)
@@ -2128,6 +2231,77 @@ private fun intOption(args: Args, name: String, default: Int, min: Int): Int {
         )
     }
     return value
+}
+
+private val DEFAULT_FORMATS = setOf("md", "html", "csv")
+
+/** Parses `--format`; report.json is always written separately. */
+private fun parseFormats(args: Args): Set<String> {
+    val raw = args.value("format") ?: return DEFAULT_FORMATS
+    val formats = raw.split(',')
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }
+        .map {
+            when (it) {
+                "md", "markdown" -> "md"
+                "html" -> "html"
+                "csv" -> "csv"
+                "sarif" -> "sarif"
+                "junit", "junitxml", "junit-xml", "xml" -> "junit"
+                "json" -> "json"
+                else -> throw NoirException(
+                    t("不支持的格式：$it", "unsupported format: $it"),
+                    t(
+                        "可选格式：md, html, csv, sarif, junit。",
+                        "Available formats: md, html, csv, sarif, junit."
+                    )
+                )
+            }
+        }
+        .toSet()
+    if (formats.isEmpty()) {
+        throw NoirException(
+            t("至少选择一种格式。", "choose at least one format."),
+            t("例如 --format sarif,junit。", "For example --format sarif,junit.")
+        )
+    }
+    return formats
+}
+
+private fun scoreGate(args: Args): Int? {
+    val raw = args.value("fail-on-score") ?: return null
+    val value = raw.toIntOrNull()
+        ?: throw NoirException(
+            t("--fail-on-score 需要整数，收到：$raw", "--fail-on-score needs an integer, got: $raw")
+        )
+    if (value < 0) {
+        throw NoirException(
+            t("--fail-on-score 不能小于 0。", "--fail-on-score must be at least 0.")
+        )
+    }
+    return value
+}
+
+/** CI gate: exit 1 when any reported app reaches the requested score. */
+private fun enforceScoreGate(apps: List<AppEntry>, args: Args) {
+    val threshold = scoreGate(args) ?: return
+    val hits = apps.filter { it.score >= threshold }.sortedByDescending { it.score }
+    if (hits.isEmpty()) {
+        say("[*] score gate: no app at or above $threshold")
+        return
+    }
+    System.err.println()
+    System.err.println(
+        t(
+            "[!] 分数门槛：${hits.size} 个应用达到 $threshold",
+            "[!] score gate: ${hits.size} app(s) at or above $threshold"
+        )
+    )
+    hits.take(10).forEach { app -> System.err.println("    ${app.score}  ${app.pkg}") }
+    if (hits.size > 10) {
+        System.err.println(t("    … 还有 ${hits.size - 10} 个", "    … ${hits.size - 10} more"))
+    }
+    exitProcess(1)
 }
 
 internal class Args(raw: List<String>) {

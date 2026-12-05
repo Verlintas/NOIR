@@ -17,7 +17,9 @@ internal data class OfflineAudit(
     val apps: List<AppEntry>,
     val files: Int,
     val skipped: Int,
-    val targetSdk: String?
+    val targetSdk: String?,
+    /** Package name -> versionName declared in AndroidManifest.xml. */
+    val versions: Map<String, String> = emptyMap()
 )
 
 /**
@@ -34,7 +36,8 @@ internal fun auditApks(
         val permissions: LinkedHashSet<String> = LinkedHashSet(),
         val endpoints: LinkedHashSet<String> = LinkedHashSet(),
         var debuggable: Boolean = false,
-        var targetSdk: String? = null
+        var targetSdk: String? = null,
+        var versionName: String? = null
     )
 
     val grouped = LinkedHashMap<String, Acc>()
@@ -58,6 +61,7 @@ internal fun auditApks(
         acc.endpoints += urls
         acc.debuggable = acc.debuggable || facts.debuggable == true
         if (acc.targetSdk == null) acc.targetSdk = facts.targetSdk
+        if (acc.versionName == null) acc.versionName = facts.versionName?.takeIf { it.isNotBlank() }
         scanned++
     }
 
@@ -85,6 +89,7 @@ internal fun auditApks(
         apps = apps,
         files = scanned,
         skipped = skipped,
-        targetSdk = grouped.values.firstNotNullOfOrNull { it.targetSdk }
+        targetSdk = grouped.values.firstNotNullOfOrNull { it.targetSdk },
+        versions = grouped.mapNotNull { (pkg, acc) -> acc.versionName?.let { pkg to it } }.toMap()
     )
 }

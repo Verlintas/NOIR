@@ -5,6 +5,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-05
+
+**APK version diff, scan history, and CI output.**
+
+### Added
+
+- **APK version diff** — `noir diff old.apk new.apk` audits both APKs offline
+  (APK directories work too) and lists added/removed permissions, endpoints and
+  score changes after an app update.
+- **Scan history** — every device scan appends a gzip snapshot to
+  `~/.noir/history/` (last 50 per device). `noir history` shows apps, high-risk
+  apps, endpoints, uploads, total score and deltas, plus added apps, score
+  changes, new permissions and new upload hosts since the previous scan.
+  Supports `--json`, `--serial`, `--limit` and `--clear`.
+- **SARIF output** — `--format sarif` writes `report.sarif` for GitHub Code
+  Scanning and other SARIF viewers.
+- **JUnit output** — `--format junit` writes `report.junit.xml` with one test
+  case per app for Jenkins / GitLab / Buildkite.
+- **Score gate** — `--fail-on-score <n>` exits 1 when any reported app reaches
+  the score, after the report has been written.
+- `--format` now applies to `scan`, `apk`, `auto`, `ui`, `deepscan` and
+  `report`; `report.json` is always written.
+
 ## [0.4.7] — 2026-11-30
 
 **Honor / Android 14 path fallback from dumpsys.**
