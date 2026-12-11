@@ -47,12 +47,12 @@ internal val VERSION: String =
 private val BOOLEAN_FLAGS = setOf(
     "apply", "yes", "verbose", "help", "about", "version", "ascii", "color", "no-color",
     "quiet", "no-clear", "all", "purge", "json", "fail-on-regression", "user-only", "full",
-    "clear"
+    "clear", "force"
 )
 
 private val VALUE_FLAGS = setOf(
     "serial", "out", "min", "limit", "only", "ignore", "format", "report", "adb", "jadx",
-    "top", "jobs", "lang", "fail-on-score"
+    "top", "jobs", "lang", "fail-on-score", "key", "sig"
 )
 
 private val ALL_OPTIONS = BOOLEAN_FLAGS + VALUE_FLAGS
@@ -65,7 +65,7 @@ private fun say(message: String) {
     if (!QUIET) println(message)
 }
 
-private class NoirException(message: String, val hint: String? = null) : Exception(message)
+internal class NoirException(message: String, val hint: String? = null) : Exception(message)
 
 private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
 
@@ -170,6 +170,9 @@ private fun runMain(args: Array<String>) {
 
     val command = args[commandIndex]
     val commandArgs = args.filterIndexed { index, _ -> index != commandIndex }
+
+    if (!QUIET) MacArch.rosettaHint()?.let { System.err.println(it) }
+
     when (command) {
         "devices" -> cmdDevices(commandArgs)
         "scan" -> cmdScan(commandArgs)
@@ -178,6 +181,9 @@ private fun runMain(args: Array<String>) {
         "explain" -> cmdExplain(commandArgs)
         "diff" -> cmdDiff(commandArgs)
         "history" -> cmdHistory(commandArgs)
+        "keygen" -> cmdKeygen(commandArgs)
+        "sign" -> cmdSign(commandArgs)
+        "verify" -> cmdVerify(commandArgs)
         "auto" -> cmdAuto(commandArgs)
         "ui" -> cmdUi(commandArgs)
         "deep" -> cmdDeep(commandArgs)
@@ -228,6 +234,9 @@ private fun usage() {
           noir explain [package...]           explain one or more apps from a report
           noir diff <old> <new> [options]     compare two reports, or two APKs, offline
           noir history [options]              scan trends and what changed since last time
+          noir keygen [options]               create an Ed25519 report-signing key
+          noir sign <dir|report.json>         sign a report, writing report.sig.json
+          noir verify <dir|report.json>       verify a signed report
           noir auto [options]                 scan + classify + plan
           noir ui [options]                   same, rendered as a dashboard
           noir deep <package> [options]       pull one APK, run jadx, grep for red flags
@@ -268,6 +277,12 @@ private fun usage() {
           --limit <n>       how many scans to show (default: 20)
           --json            emit machine-readable history and the latest diff
           --clear           delete stored history snapshots
+
+        signing:
+          --key <file>      signing key (default: ~/.noir/keys/report-signing.pk8)
+          --sig <file>      signature file for verify (default: report.sig.json)
+          --out <file>      where sign writes the signature
+          --force           replace an existing key pair
 
         auto / deepscan:
           --apply            execute the safe, reversible app-ops actions
@@ -790,6 +805,133 @@ private fun cmdHistory(raw: List<String>) {
     println(if (args.flag("json")) renderHistoryJson(entries) else renderHistory(entries))
 }
 
+/** Resolves a report directory or report.json path to the JSON file. */
+private fun reportFileOf(path: String): File {
+    val file = File(path)
+    return if (file.isDirectory) File(file, "report.json") else file
+}
+
+private fun cmdKeygen(raw: List<String>) {
+    val args = Args(raw)
+    val keyFile = args.value("key")?.let(::File) ?: defaultSigningKey()
+    val key = generateSigningKey(keyFile, args.flag("force"))
+    println("[+] ${keyFile.path}")
+    println("    public  ${publicKeyFile(keyFile).path}")
+    println("    keyId   ${keyId(key.publicKey.encoded)}")
+    println(
+        t(
+            "私钥只在本机，不会上传；请自行备份。",
+            "The private key stays on this machine and is never uploaded; back it up."
+        )
+    )
+}
+
+private fun cmdSign(raw: List<String>) {
+    val args = Args(raw)
+    val input = args.positional.singleOrNull()
+    if (input == null) {
+        throw NoirException(
+            t(
+                "用法：noir sign <目录|report.json> [--key <文件>] [--out <签名文件>]",
+                "usage: noir sign <dir|report.json> [--key <file>] [--out <sig file>]"
+            ),
+            t(
+                "用 Ed25519 对 report.json 的原始字节签名，默认生成 report.sig.json。",
+                "Signs the exact bytes of report.json with Ed25519 and writes report.sig.json."
+            )
+        )
+    }
+    val report = reportFileOf(input)
+    if (!report.isFile) {
+        throw NoirException(
+            t("找不到报告：${report.path}", "report not found: ${report.path}"),
+            t("先运行 noir scan 或 noir apk。", "Run noir scan or noir apk first.")
+        )
+    }
+    val keyFile = args.value("key")?.let(::File) ?: defaultSigningKey()
+    val (key, created) = loadOrCreateSigningKey(keyFile)
+    if (created) {
+        println(
+            t(
+                "[*] 已生成新的签名密钥：${keyFile.path}",
+                "[*] created a new signing key: ${keyFile.path}"
+            )
+        )
+        println(
+            t(
+                "    请备份它；旧签名仍然可以验证。",
+                "    Back it up; old signatures still verify."
+            )
+        )
+    }
+    val out = args.value("out")?.let(::File) ?: File(report.parentFile, SIGNATURE_FILE)
+    val info = signReportFile(report, key, out)
+    println("[+] ${out.path}")
+    println("    sha256  ${info.sha256}")
+    println("    key     ${info.keyId}")
+}
+
+private fun cmdVerify(raw: List<String>) {
+    val args = Args(raw)
+    val input = args.positional.singleOrNull()
+    if (input == null) {
+        throw NoirException(
+            t(
+                "用法：noir verify <目录|report.json> [--sig <签名文件>]",
+                "usage: noir verify <dir|report.json> [--sig <sig file>]"
+            ),
+            t(
+                "检查 report.sig.json 里的 Ed25519 签名和 sha256。",
+                "Checks the Ed25519 signature and sha256 in report.sig.json."
+            )
+        )
+    }
+    val report = reportFileOf(input)
+    if (!report.isFile) {
+        throw NoirException(
+            t("找不到报告：${report.path}", "report not found: ${report.path}"),
+            t("传入扫描输出目录或 report.json。", "Pass the scan output directory or report.json.")
+        )
+    }
+    val sigFile = args.value("sig")?.let(::File) ?: File(report.parentFile, SIGNATURE_FILE)
+    if (!sigFile.isFile) {
+        throw NoirException(
+            t("找不到签名文件：${sigFile.path}", "signature file not found: ${sigFile.path}"),
+            t("先运行 noir sign <目录>。", "Run noir sign <dir> first.")
+        )
+    }
+    val outcome = verifyReportFile(report, sigFile)
+    if (args.flag("json")) {
+        val data = linkedMapOf<String, Any?>(
+            "ok" to outcome.ok,
+            "file" to report.path,
+            "sha256" to outcome.sha256,
+            "declaredSha256" to outcome.declaredSha256,
+            "keyId" to outcome.keyId,
+            "signedAt" to outcome.signedAt,
+            "reason" to outcome.reason
+        )
+        println(GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(data))
+    } else {
+        println("NOIR verify")
+        println("  file      ${report.path}")
+        println("  sha256    ${outcome.sha256}")
+        println("  key       ${outcome.keyId.ifBlank { "—" }}")
+        println("  signedAt  ${outcome.signedAt.ifBlank { "—" }}")
+        if (outcome.ok) {
+            println(t("  result    OK", "  result    OK"))
+        } else {
+            println(
+                t(
+                    "  result    TAMPERED — ${outcome.reason}",
+                    "  result    TAMPERED — ${outcome.reason}"
+                )
+            )
+        }
+    }
+    if (!outcome.ok) exitProcess(1)
+}
+
 private fun cmdAuto(raw: List<String>) {
     val args = Args(raw)
     val result = performScan(args)
@@ -1068,6 +1210,7 @@ private fun cmdDoctor(raw: List<String>) {
     }
     println("NOIR doctor")
     println("  platform  ${Platform.describe()}")
+    println("  runtime   ${MacArch.describe()}")
     println("  java      ${System.getProperty("java.version")}")
 
     // Docker is optional: report it before anything that can end the check, never fail on it.
@@ -1132,6 +1275,8 @@ private fun doctorJson(args: Args) {
     val data = linkedMapOf<String, Any?>(
         "tool" to "NOIR $VERSION",
         "platform" to Platform.describe(),
+        "runtime" to MacArch.describe(),
+        "rosetta" to MacArch.rosetta,
         "java" to System.getProperty("java.version"),
         "container" to CONTAINER?.label,
         "docker" to if (docker.installed || CONTAINER == null) {

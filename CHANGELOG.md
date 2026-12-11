@@ -5,6 +5,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-11
+
+**Signed reports, and a clear answer to the macOS 28 Rosetta warning.**
+
+### Added
+
+- **Report signing** — `noir keygen`, `noir sign <dir|report.json>` and
+  `noir verify <dir|report.json>`. Ed25519 signatures over the exact bytes of
+  `report.json`, written to `report.sig.json` with the embedded public key,
+  keyId, SHA-256 and timestamp. Any edit fails verification with exit code 1.
+- `noir doctor` and `noir doctor --json` now report the runtime architecture
+  and whether the build is running under Rosetta.
+
+### Changed
+
+- macOS artifacts are named `macOS-AppleSilicon` and `macOS-Intel` instead of
+  `macOS-arm64` / `macOS-x86_64`, so the right download is obvious.
+- On Apple silicon, an Intel build running under Rosetta now prints a warning
+  pointing at the Apple Silicon download. `Start NOIR.command` refuses to
+  launch the wrong architecture and says which build to get.
+- The release workflow asserts the launcher and bundled runtime architecture
+  with `lipo` before uploading, so a mislabelled macOS zip cannot ship.
+
 ## [0.5.0] — 2026-12-05
 
 **APK version diff, scan history, and CI output.**

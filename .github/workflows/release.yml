@@ -17,12 +17,16 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: Linux
+            arch: x86_64
           - os: macos-latest
-            artifact: macOS-arm64
+            artifact: macOS-AppleSilicon
+            arch: arm64
           - os: macos-15-intel
-            artifact: macOS-x86_64
+            artifact: macOS-Intel
+            arch: x86_64
           - os: windows-latest
             artifact: Windows
+            arch: x86_64
 
     steps:
       - uses: actions/checkout@v7
@@ -80,12 +84,34 @@ jobs:
             cat > "stage/Start NOIR.command" <<'SH'
           #!/bin/bash
           cd "$(dirname "$0")" || exit 1
+          if [ "$(uname -m)" = "arm64" ] && ! lipo -archs "NOIR.app/Contents/MacOS/NOIR" 2>/dev/null | grep -q arm64; then
+            echo "This is the Intel build of NOIR, but this Mac is Apple silicon."
+            echo "Download the Apple Silicon build instead:"
+            echo "  https://github.com/Verlintas/NOIR/releases/latest"
+            echo
+            read -n 1 -s -r -p "press any key to close"
+            exit 1
+          fi
           ./NOIR.app/Contents/MacOS/NOIR "$@"
           echo
           read -n 1 -s -r -p "press any key to close"
           SH
             chmod +x "stage/Start NOIR.command"
             "stage/NOIR.app/Contents/MacOS/NOIR" --version
+            # A mislabelled artifact is worse than a failed release: check both
+            # the launcher and the bundled runtime before uploading.
+            for binary in \
+              "stage/NOIR.app/Contents/MacOS/NOIR" \
+              "stage/NOIR.app/Contents/runtime/Contents/Home/bin/java"; do
+              actual="$(lipo -archs "$binary")"
+              case "$actual" in
+                *"${{ matrix.arch }}"*) ;;
+                *)
+                  echo "wrong architecture for $binary: $actual (expected ${{ matrix.arch }})" >&2
+                  exit 1
+                  ;;
+              esac
+            done
           else
             cat > "stage/Start-NOIR.sh" <<'SH'
           #!/bin/sh

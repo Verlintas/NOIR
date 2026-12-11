@@ -176,12 +176,16 @@ scoop install adb jadx
 到 [Releases](https://github.com/Verlintas/NOIR/releases) 下载对应平台的 portable 包：
 
 ```
-noir-vX.Y.Z-macOS-arm64-portable.zip
-noir-vX.Y.Z-macOS-x86_64-portable.zip
+noir-vX.Y.Z-macOS-AppleSilicon-portable.zip
+noir-vX.Y.Z-macOS-Intel-portable.zip
 noir-vX.Y.Z-Windows-portable.zip
 noir-vX.Y.Z-Linux-portable.zip
 SHA256SUMS.txt
 ```
+
+Apple Silicon（M1/M2/M3/M4…）用 `macOS-AppleSilicon`，Intel Mac 用 `macOS-Intel`。
+macOS 28 起不再支持 Rosetta，Intel 包在 Apple Silicon 上只能用到 macOS 27；
+下载错了 `Start NOIR.command` 会直接提示，`noir doctor` 也会显示当前运行时。
 
 解压后**双击启动器**即可，包内自带运行时，**不需要安装 Java**：
 
@@ -303,6 +307,9 @@ noir explain com.example.app  # 从报告解释某个应用为什么被标记
 noir diff old/report.json new/report.json   # 对比两次扫描
 noir diff old.apk new.apk                   # 对比同一应用的两个版本（离线）
 noir history                              # 扫描历史与变化趋势
+noir keygen                               # 生成 Ed25519 报告签名密钥
+noir sign noir-out                        # 给 report.json 签名，生成 report.sig.json
+noir verify noir-out                      # 校验报告是否被改过
 noir ui                   # 扫描并渲染仪表盘
 noir auto                 # 扫描 + 分类 + 生成处置计划（dry-run）
 noir auto --apply         # 执行安全的 appops 动作（可回滚）
@@ -326,6 +333,9 @@ noir block com.example.app --apply
 | `--user-only` | 只保留用户安装的应用，跳过系统应用 |
 | `--format <list>` | 报告格式：`md,html,csv,sarif,junit`（默认 `md,html,csv`） |
 | `--fail-on-score <n>` | 有应用分数 ≥ N 时退出码为 1，适合 CI |
+| `--key <file>` | 签名密钥（默认 `~/.noir/keys/report-signing.pk8`） |
+| `--sig <file>` | 校验时指定签名文件（默认 `report.sig.json`） |
+| `--force` | 覆盖已有的签名密钥 |
 | `--adb <path>` / `--jadx <path>` | 手动指定工具路径 |
 | `--yes` | 自动化场景下跳过确认 |
 
@@ -473,6 +483,29 @@ noir scan --format sarif,junit --fail-on-score 40
 
 `report.json` 始终会写，其他格式由 `--format` 控制。
 
+## 报告签名与校验
+
+把报告发给别人时，可以证明它没有被改过。NOIR 用 Ed25519 对 `report.json` 的
+**原始字节**签名，任何改动（分数、包名、端点、甚至空格）都会让校验失败。
+
+```bash
+noir keygen                 # 首次生成密钥，打印 keyId
+noir sign noir-out          # 生成 noir-out/report.sig.json
+noir verify noir-out        # result OK，退出码 0
+noir verify noir-out --json # 机器可读
+```
+
+- 私钥默认在 `~/.noir/keys/report-signing.pk8`（权限 600），公钥在同目录 `.pub`
+- `report.sig.json` 内嵌公钥、keyId、sha256、签名时间和签名，接收方不需要额外文件
+- 报告被改过时 `noir verify` 退出码为 1，方便脚本/CI 拒绝被篡改的报告
+- `keyId` 是信任锚：第一次收到报告时，通过可信渠道核对 keyId（或公钥），之后只认这个 keyId
+- `--key <file>` 可以指定其他密钥；`noir keygen --force` 覆盖旧密钥（旧签名仍可验证）
+
+```bash
+# 生成报告后立即签名，再把两个文件一起发出去
+noir scan --out shared && noir sign shared
+```
+
 ## DeepScan：一条命令反编译 + 处置
 
 ```bash
@@ -602,7 +635,7 @@ IP、`localhost` 和带 `test`/`staging` 的域名会被自动剔除。
 - [x] APK 版本对比（离线）
 - [x] 扫描历史与趋势（`noir history`）
 - [x] CI 输出（SARIF / JUnit / `--fail-on-score`）
-- [ ] 扫描结果签名
+- [x] 扫描结果签名（Ed25519）
 
 ## 免责声明
 

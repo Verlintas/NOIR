@@ -50,7 +50,7 @@ internal data class HistoryEntry(
 internal fun historyDir(): File = File(noirHome(), "history")
 
 /** Supports `-Dnoir.home` and `NOIR_HOME` for portable installs and tests. */
-private fun noirHome(): File {
+internal fun noirHome(): File {
     System.getProperty("noir.home")?.takeIf { it.isNotBlank() }?.let { return File(it) }
     System.getenv("NOIR_HOME")?.takeIf { it.isNotBlank() }?.let { return File(it) }
     return File(System.getProperty("user.home"), ".noir")
