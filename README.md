@@ -539,6 +539,7 @@ noir-out/
 ├── report.csv                # 表格导出（每行一个应用，适合 Excel）
 ├── report.sarif              # --format sarif 时生成
 ├── report.junit.xml          # --format junit 时生成
+├── report.sig.json           # noir sign 时生成（Ed25519 签名）
 ├── ignore.txt                # 本次使用的忽略规则（使用 --ignore 时生成）
 ├── domains-trackers.txt      # 统计/广告/崩溃上报，可整份导入
 ├── domains-other.txt         # 用途不明，导入前逐条判断
