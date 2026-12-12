@@ -11,9 +11,19 @@ import java.util.zip.ZipFile
 /** Static string extraction from an APK, without unpacking it to disk. */
 object ApkScan {
 
-    private val URL = Regex("https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]{4,300}")
+    /**
+     * One URL cap for both paths. The device-side script and the host pull
+     * fallback must agree, otherwise the same APK reports different results
+     * depending on whether `unzip`/`strings` exist on the phone.
+     */
+    const val URL_LIMIT = 1_000
 
-    fun urls(apk: File, limit: Int = 300): List<String> {
+    /** Longest printable run treated as a candidate URL. */
+    private const val MAX_STRING = 2_048
+
+    private val URL = Regex("https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]{4,$MAX_STRING}")
+
+    fun urls(apk: File, limit: Int = URL_LIMIT): List<String> {
         val out = LinkedHashSet<String>()
         ZipFile(apk).use { zip ->
             val entries = zip.entries()
@@ -38,7 +48,7 @@ object ApkScan {
         while (i < n - 8 && out.size < limit) {
             if (bytes[i] == 'h'.code.toByte()) {
                 var j = i
-                while (j < n && j - i < 320) {
+                while (j < n && j - i < MAX_STRING + 8) {
                     val c = bytes[j].toInt() and 0xFF
                     if (c <= 32 || c >= 127) break
                     j++

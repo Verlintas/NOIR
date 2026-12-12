@@ -17,6 +17,14 @@ data class ExecResult(val code: Int, val output: String, val timedOut: Boolean =
 /** Thin wrapper around the platform `adb` binary. */
 class Adb(private val bin: String = System.getenv("ADB") ?: "adb") {
 
+    /** Children currently running, so a console close can reap them. */
+    private val running = java.util.concurrent.ConcurrentHashMap.newKeySet<Process>()
+
+    /** Kills every adb child. Called from a shutdown hook while a scan is streaming. */
+    fun killAll() {
+        running.toList().forEach { runCatching { it.destroyForcibly() } }
+    }
+
     fun exec(args: List<String>, timeoutSec: Long = 180): ExecResult =
         runProcess(args, timeoutSec, null)
 
@@ -43,40 +51,45 @@ class Adb(private val bin: String = System.getenv("ADB") ?: "adb") {
         val process = ProcessBuilder(Exec.argv(bin, args))
             .redirectErrorStream(true)
             .start()
-        val output = StringBuilder()
-        val reader = Thread {
-            try {
-                process.inputStream.bufferedReader().use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        synchronized(output) { output.append(line).append('\n') }
-                        try {
-                            onLine?.invoke(line)
-                        } catch (_: Exception) {
-                            // A progress callback must not kill the stream reader.
+        running += process
+        try {
+            val output = StringBuilder()
+            val reader = Thread {
+                try {
+                    process.inputStream.bufferedReader().use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            synchronized(output) { output.append(line).append('\n') }
+                            try {
+                                onLine?.invoke(line)
+                            } catch (_: Exception) {
+                                // A progress callback must not kill the stream reader.
+                            }
                         }
                     }
+                } catch (_: Exception) {
+                    // Process killed on timeout, or the pipe was closed.
                 }
-            } catch (_: Exception) {
-                // Process killed on timeout, or the pipe was closed.
             }
-        }
-        reader.isDaemon = true
-        reader.start()
+            reader.isDaemon = true
+            reader.start()
 
-        val finished = if (timeoutSec <= 0) {
-            process.waitFor()
-            true
-        } else {
-            process.waitFor(timeoutSec, TimeUnit.SECONDS)
-        }
-        if (!finished) {
-            process.destroyForcibly()
+            val finished = if (timeoutSec <= 0) {
+                process.waitFor()
+                true
+            } else {
+                process.waitFor(timeoutSec, TimeUnit.SECONDS)
+            }
+            if (!finished) {
+                process.destroyForcibly()
+                reader.join(2_000)
+                return ExecResult(-1, synchronized(output) { output.toString() }, timedOut = true)
+            }
             reader.join(2_000)
-            return ExecResult(-1, synchronized(output) { output.toString() }, timedOut = true)
+            return ExecResult(process.exitValue(), synchronized(output) { output.toString() })
+        } finally {
+            running -= process
         }
-        reader.join(2_000)
-        return ExecResult(process.exitValue(), synchronized(output) { output.toString() })
     }
 
     fun shell(serial: String?, command: String, timeoutSec: Long = 180): ExecResult {

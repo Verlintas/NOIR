@@ -77,6 +77,8 @@ jobs:
             --vendor Verlintas \
             --description "Android leak audit" \
             --java-options "-Dfile.encoding=UTF-8" \
+            --java-options "-Dstdout.encoding=UTF-8" \
+            --java-options "-Dstderr.encoding=UTF-8" \
             --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=2"
           cp LICENSE stage/LICENSE
 
@@ -149,16 +151,23 @@ jobs:
             --description "Android leak audit" `
             --win-console `
             --java-options "-Dfile.encoding=UTF-8" `
+            --java-options "-Dstdout.encoding=UTF-8" `
+            --java-options "-Dstderr.encoding=UTF-8" `
             --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=2"
           Copy-Item LICENSE stage\LICENSE
           @"
           @echo off
           chcp 65001 >nul
           cd /d "%~dp0"
-          "NOIR\runtime\bin\java.exe" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "NOIR\app\*" app.noir.cli.MainKt %*
+          rem Always go through the jpackage launcher: NOIR.cfg pins the exact
+          rem cli-<version>.jar, so an in-place upgrade cannot load a stale one.
+          "NOIR\NOIR.exe" %*
           echo.
           pause
           "@ | Set-Content -Encoding ASCII "stage\Start NOIR.bat"
+          if (Select-String -Path "stage\Start NOIR.bat" -Pattern '-cp ' -Quiet) {
+            throw "Start NOIR.bat must use the jpackage launcher, not a wildcard classpath"
+          }
           $v = & "stage\NOIR\NOIR.exe" --version
           if ($v -notmatch "NOIR") { throw "NOIR.exe did not run: [$v]" }
           Compress-Archive -Path stage\* -DestinationPath "release/noir-$env:GITHUB_REF_NAME-$env:ARTIFACT-portable.zip"

@@ -5,6 +5,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows portable launcher** — `Start NOIR.bat` now calls the jpackage
+  `NOIR.exe` launcher instead of a `-cp "NOIR\app\*"` wildcard. Extracting a new
+  release over an old folder no longer loads a stale `cli-*.jar` and crashes
+  with `NoSuchMethodError`. The build fails if the wildcard comes back.
+- **Device scan performance** — the device-side scanner streams each
+  `classes*.dex` through `strings | grep | awk` instead of writing a 100+ MB
+  scratch file, and splits the target list across four `adb shell` workers.
+  A 166 MB APK no longer blocks the scan for minutes.
+- **Orphan processes** — Ctrl+C or closing the console now kills running `adb`
+  children through a shutdown hook, the device script traps `INT`/`TERM`/`HUP`,
+  and the next scan reaps stale `/data/local/tmp/noir-*` scripts.
+- **Resource-only APKs** — an APK with no `classes*.dex` is reported as "no
+  endpoints" instead of a failed pull; only a real `unzip -l` failure triggers
+  the pull fallback.
+- **URL cap** — the device path and the pull fallback now share
+  `ApkScan.URL_LIMIT` (1000), and multi-dex APKs no longer merge the last URL
+  of one dex with the first of the next. Partial files from a failed pull are
+  deleted.
+
 ## [0.6.0] — 2026-12-11
 
 **Signed reports, and a clear answer to the macOS 28 Rosetta warning.**
