@@ -20,6 +20,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   modes or reinstall user-uninstalled apps. Dry-run by default; `--apply` executes
   and exits 1 on any failure.
 
+### Changed
+
+- **Report readability** — `report.md` and `report.html` start with a
+  “Read this first” table: top apps, permissions translated into what may break,
+  tracker hosts that are safe to block, functional hosts to keep, and hosts that
+  need a human. Per-app details also list `may break`.
+
 ### Fixed
 
 - **Windows portable launcher** — `Start NOIR.bat` now calls the jpackage

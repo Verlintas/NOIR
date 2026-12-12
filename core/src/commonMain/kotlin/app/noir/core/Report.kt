@@ -91,6 +91,26 @@ object Report {
         sb.append("- apps flagged: ").append(apps.size).append("\n")
         sb.append("- recommendations: ").append(recommendations.size).append("\n\n")
 
+        if (apps.isNotEmpty()) {
+            sb.append("## Read this first\n\n")
+            sb.append("- Score is a sum of sensitive permissions and upload/command endpoints; it is a triage signal, not a verdict.\n")
+            sb.append("- **Trackers** are safe to block. **Functional** hosts (push, login, updates, payments) must be kept. **Review** hosts need a human.\n")
+            sb.append("- Every action is reversible: `rollback.txt` restores AppOps, `noir undo` restores uninstalled apps.\n\n")
+            sb.append("| score | package | why | block (trackers) | keep (functional) | review |\n")
+            sb.append("|---:|---|---|---|---|---|\n")
+            apps.take(10).forEach { app ->
+                val (trackers, functional, review) = hostsByClass(app)
+                sb.append("| ").append(app.score)
+                    .append(" | `").append(app.pkg).append("`")
+                    .append(" | ").append(md(consequenceWhy(app, lang)))
+                    .append(" | ").append(md(trackers.joinToString(", ").ifBlank { "—" }))
+                    .append(" | ").append(md(functional.joinToString(", ").ifBlank { "—" }))
+                    .append(" | ").append(md(review.joinToString(", ").ifBlank { "—" }))
+                    .append(" |\n")
+            }
+            sb.append("\n")
+        }
+
         sb.append("## Overview\n\n")
         sb.append("| score | package | category | vendor | system | perms | upload | cmd |\n")
         sb.append("|---:|---|---|---|:---:|---:|---:|---:|\n")
@@ -153,6 +173,10 @@ object Report {
             }
             if (a.permissions.isNotEmpty()) {
                 sb.append("- permissions: ").append(a.permissions.joinToString(", ")).append("\n")
+            }
+            val consequences = Consequences.of(a.permissions).map { it.localized(lang) }
+            if (consequences.isNotEmpty()) {
+                sb.append("- may break: ").append(consequences.joinToString(", ")).append("\n")
             }
             if (a.endpoints.isNotEmpty()) {
                 sb.append("- endpoints:\n")
@@ -283,6 +307,26 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
 </section>
 """)
 
+        if (apps.isNotEmpty()) {
+            sb.append("""
+<section>
+  <h2>Read this first</h2>
+  <p>Score is a sum of sensitive permissions and upload/command endpoints. Trackers are safe to block; functional hosts (push, login, updates, payments) must be kept; review hosts need a human. Every action is reversible.</p>
+  <table class="risk-table">
+    <thead><tr><th>score</th><th>package</th><th>why</th><th>block</th><th>keep</th><th>review</th></tr></thead>
+    <tbody>
+""")
+            apps.take(10).forEach { app ->
+                val (trackers, functional, review) = hostsByClass(app)
+                sb.append("""      <tr><td>${scoreHtml(app.score)}</td><td><span class="mono">${h(app.pkg)}</span></td><td>${h(consequenceWhy(app, lang))}</td><td>${h(trackers.joinToString(", ").ifBlank { "—" })}</td><td>${h(functional.joinToString(", ").ifBlank { "—" })}</td><td>${h(review.joinToString(", ").ifBlank { "—" })}</td></tr>
+""")
+            }
+            sb.append("""    </tbody>
+  </table>
+</section>
+""")
+        }
+
         if (grouped.isNotEmpty()) {
             sb.append("""
 <section>
@@ -380,6 +424,11 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
                 sb.append("""        <h4>Permissions</h4><div class="tags">${app.permissions.joinToString(" ") { """<span class="tag">${h(it)}</span>""" }}</div>
 """)
             }
+            val appConsequences = Consequences.of(app.permissions).map { it.localized(lang) }
+            if (appConsequences.isNotEmpty()) {
+                sb.append("""        <h4>May break</h4><div class="tags">${appConsequences.joinToString(" ") { """<span class="tag">${h(it)}</span>""" }}</div>
+""")
+            }
             if (app.dataTypes.isNotEmpty()) {
                 sb.append("""        <h4>Data types</h4><div class="tags">${app.dataTypes.joinToString(" ") { """<span class="tag">${h(it.localized(lang))}</span>""" }}</div>
 """)
@@ -444,6 +493,24 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
 """)
         return sb.toString()
     }
+
+    private fun hostsByClass(app: AppEntry): Triple<List<String>, List<String>, List<String>> {
+        val hosts = app.endpoints
+            .mapNotNull { Exposure.hostOf(it) }
+            .filter { !Domains.isIgnored(it) && !Domains.isTestHost(it) }
+            .distinct()
+        return Triple(
+            hosts.filter { Domains.classify(it) == DomainClass.TRACKER }.sorted(),
+            hosts.filter { Domains.classify(it) == DomainClass.FUNCTIONAL }.sorted(),
+            hosts.filter { Domains.classify(it) == DomainClass.REVIEW }.sorted()
+        )
+    }
+
+    private fun consequenceWhy(app: AppEntry, lang: Lang): String =
+        app.permissions.joinToString(", ") { permission ->
+            val consequence = Consequences.of(listOf(permission)).firstOrNull()?.localized(lang)
+            if (consequence == null) permission else "$permission ($consequence)"
+        }.ifBlank { "—" }
 
     private fun scoreHtml(score: Int): String = when {
         score >= 40 -> """<span class="badge high">$score</span>"""

@@ -6,6 +6,7 @@
 package app.noir.cli
 
 import app.noir.core.AppEntry
+import app.noir.core.Consequences
 import app.noir.core.DomainClass
 import app.noir.core.Domains
 import app.noir.core.Exposure
@@ -93,42 +94,8 @@ internal fun simulate(apps: List<AppEntry>, top: Int? = 15, minScore: Int = 0): 
     )
 }
 
-private val CONSEQUENCES = linkedMapOf(
-    "READ_SMS" to "短信验证码",
-    "RECEIVE_SMS" to "短信接收",
-    "SEND_SMS" to "发送短信",
-    "READ_CONTACTS" to "联系人同步/好友推荐",
-    "WRITE_CONTACTS" to "联系人写入",
-    "READ_CALL_LOG" to "通话记录",
-    "CALL_PHONE" to "拨号",
-    "ACCESS_FINE_LOCATION" to "定位/附近/地图",
-    "ACCESS_COARSE_LOCATION" to "粗略定位",
-    "ACCESS_BACKGROUND_LOCATION" to "后台定位",
-    "RECORD_AUDIO" to "语音输入/录音",
-    "CAMERA" to "拍照/扫码",
-    "READ_PHONE_STATE" to "设备标识/电话状态",
-    "READ_PRIVILEGED_PHONE_STATE" to "设备标识",
-    "READ_EXTERNAL_STORAGE" to "文件访问",
-    "WRITE_EXTERNAL_STORAGE" to "文件写入",
-    "MANAGE_EXTERNAL_STORAGE" to "全部文件访问",
-    "QUERY_ALL_PACKAGES" to "应用列表/检测",
-    "PACKAGE_USAGE_STATS" to "使用统计",
-    "FOREGROUND_SERVICE_MEDIA_PROJECTION" to "录屏",
-    "SYSTEM_ALERT_WINDOW" to "悬浮窗",
-    "REQUEST_INSTALL_PACKAGES" to "应用内安装",
-    "POST_NOTIFICATIONS" to "通知",
-    "READ_MEDIA_IMAGES" to "相册图片",
-    "READ_MEDIA_VIDEO" to "相册视频",
-    "READ_MEDIA_AUDIO" to "音频文件",
-    "BODY_SENSORS" to "传感器",
-    "ACTIVITY_RECOGNITION" to "运动识别",
-    "READ_CALENDAR" to "日历",
-    "BLUETOOTH_CONNECT" to "蓝牙",
-    "BLUETOOTH_SCAN" to "蓝牙扫描"
-)
-
 internal fun consequences(permissions: List<String>): List<String> =
-    permissions.mapNotNull { CONSEQUENCES[it] }.distinct()
+    Consequences.of(permissions).map { it.localized(LANG) }.distinct()
 
 private fun signed(value: Int): String = if (value > 0) "+$value" else value.toString()
 
