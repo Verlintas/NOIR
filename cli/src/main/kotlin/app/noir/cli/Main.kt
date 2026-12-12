@@ -52,7 +52,8 @@ private val BOOLEAN_FLAGS = setOf(
 
 private val VALUE_FLAGS = setOf(
     "serial", "out", "min", "limit", "only", "ignore", "format", "report", "adb", "jadx",
-    "top", "jobs", "lang", "fail-on-score", "key", "sig"
+    "top", "jobs", "lang", "fail-on-score", "key", "sig", "policy", "min-score",
+    "new-app-score", "max-score", "forbid-permission", "forbid-host"
 )
 
 private val ALL_OPTIONS = BOOLEAN_FLAGS + VALUE_FLAGS
@@ -184,6 +185,7 @@ private fun runMain(args: Array<String>) {
         "keygen" -> cmdKeygen(commandArgs)
         "sign" -> cmdSign(commandArgs)
         "verify" -> cmdVerify(commandArgs)
+        "policy" -> cmdPolicy(commandArgs)
         "auto" -> cmdAuto(commandArgs)
         "ui" -> cmdUi(commandArgs)
         "deep" -> cmdDeep(commandArgs)
@@ -237,6 +239,8 @@ private fun usage() {
           noir keygen [options]               create an Ed25519 report-signing key
           noir sign <dir|report.json>         sign a report, writing report.sig.json
           noir verify <dir|report.json>       verify a signed report
+          noir policy init [options]          create a baseline policy from a report
+          noir policy check [options]         fail when the device drifts from the policy
           noir auto [options]                 scan + classify + plan
           noir ui [options]                   same, rendered as a dashboard
           noir deep <package> [options]       pull one APK, run jadx, grep for red flags
@@ -283,6 +287,18 @@ private fun usage() {
           --sig <file>      signature file for verify (default: report.sig.json)
           --out <file>      where sign writes the signature
           --force           replace an existing key pair
+
+        policy:
+          --report <dir>            report directory (default: noir-out)
+          --policy <file>           policy file for check (default: noir.policy.json)
+          --out <file>              where init writes (default: noir.policy.json)
+          --min-score <n>           baseline only apps at or above this score
+          --new-app-score <n>       fail on new apps at or above this score (default: 12)
+          --max-score <n>           fail when any app exceeds this score (default: 40)
+          --forbid-permission <a,b> fail on these permissions
+          --forbid-host <a,b>       fail on these hosts (*.example.com supported)
+          --force                   overwrite an existing policy
+          --json                    machine-readable check output
 
         auto / deepscan:
           --apply            execute the safe, reversible app-ops actions
@@ -930,6 +946,117 @@ private fun cmdVerify(raw: List<String>) {
         }
     }
     if (!outcome.ok) exitProcess(1)
+}
+
+private fun cmdPolicy(raw: List<String>) {
+    val args = Args(raw)
+    when (args.positional.firstOrNull()) {
+        "init" -> cmdPolicyInit(args)
+        "check" -> cmdPolicyCheck(args)
+        null -> throw NoirException(
+            t("用法：noir policy <init|check> [options]", "usage: noir policy <init|check> [options]"),
+            t(
+                "init 从报告生成基线，check 对比设备是否漂移。",
+                "init writes a baseline from a report; check reports drift."
+            )
+        )
+        else -> throw NoirException(
+            t(
+                "未知的 policy 子命令：${args.positional.first()}",
+                "unknown policy subcommand: ${args.positional.first()}"
+            ),
+            t("可选：init, check。", "Available: init, check.")
+        )
+    }
+}
+
+private fun listOption(args: Args, name: String): List<String> =
+    (args.value(name) ?: "")
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+private fun cmdPolicyInit(args: Args) {
+    val report = reportFileOf(args.value("report") ?: "noir-out")
+    if (!report.isFile) {
+        throw NoirException(
+            t("找不到报告：${report.path}", "report not found: ${report.path}"),
+            t(
+                "先运行 noir scan，或用 --report 指定报告目录。",
+                "Run noir scan first, or point --report at a report directory."
+            )
+        )
+    }
+    val out = File(args.value("out") ?: POLICY_FILE)
+    if (out.exists() && !args.flag("force")) {
+        throw NoirException(
+            t("策略已存在：${out.path}", "policy already exists: ${out.path}"),
+            t("加 --force 覆盖它。", "Use --force to replace it.")
+        )
+    }
+    val snapshot = readReport(report.path)
+    // A fresh baseline should never fail on the report it was created from.
+    val maxScore = if (args.value("max-score") == null) {
+        maxOf(40, snapshot.apps.values.maxOfOrNull { it.score } ?: 0)
+    } else {
+        intOption(args, "max-score", 40, 0)
+    }
+    val rules = PolicyRules(
+        minScore = intOption(args, "min-score", 0, 0),
+        newAppScore = intOption(args, "new-app-score", 12, 0),
+        maxScore = maxScore,
+        forbidPermissions = listOption(args, "forbid-permission"),
+        forbidHosts = listOption(args, "forbid-host")
+    )
+    val policy = buildPolicy(snapshot, rules)
+    writePolicy(out, policy)
+    println("[+] ${out.path}")
+    println("    baseline  ${policy.apps.size} app(s)")
+    println("    new-app   score >= ${policy.rules.newAppScore}")
+    println("    max-score ${policy.rules.maxScore}")
+    if (policy.rules.forbidPermissions.isNotEmpty()) {
+        println("    forbid    ${policy.rules.forbidPermissions.joinToString()}")
+    }
+    if (policy.rules.forbidHosts.isNotEmpty()) {
+        println("    hosts     ${policy.rules.forbidHosts.joinToString()}")
+    }
+}
+
+private fun cmdPolicyCheck(args: Args) {
+    val report = reportFileOf(args.value("report") ?: "noir-out")
+    if (!report.isFile) {
+        throw NoirException(
+            t("找不到报告：${report.path}", "report not found: ${report.path}"),
+            t(
+                "先运行 noir scan，或用 --report 指定报告目录。",
+                "Run noir scan first, or point --report at a report directory."
+            )
+        )
+    }
+    val policyFile = File(args.value("policy") ?: POLICY_FILE)
+    if (!policyFile.isFile) {
+        throw NoirException(
+            t("找不到策略：${policyFile.path}", "policy not found: ${policyFile.path}"),
+            t("先运行 noir policy init。", "Run noir policy init first.")
+        )
+    }
+    val policy = try {
+        readPolicy(policyFile)
+    } catch (e: Exception) {
+        throw NoirException(
+            t("策略读取失败：${e.message}", "could not read policy: ${e.message}"),
+            t("确认它是 noir policy init 生成的 JSON。", "Make sure it is the JSON written by noir policy init.")
+        )
+    }
+    val diff = checkPolicy(policy, readReport(report.path))
+    println(
+        if (args.flag("json")) {
+            renderPolicyCheckJson(policyFile.path, report.path, diff)
+        } else {
+            renderPolicyCheck(policyFile.path, report.path, policy, diff)
+        }
+    )
+    if (!diff.ok) exitProcess(1)
 }
 
 private fun cmdAuto(raw: List<String>) {

@@ -310,6 +310,8 @@ noir history                              # 扫描历史与变化趋势
 noir keygen                               # 生成 Ed25519 报告签名密钥
 noir sign noir-out                        # 给 report.json 签名，生成 report.sig.json
 noir verify noir-out                      # 校验报告是否被改过
+noir policy init --report noir-out        # 从报告生成 noir.policy.json 基线
+noir policy check --report noir-out       # 对比基线，漂移时退出码 1
 noir ui                   # 扫描并渲染仪表盘
 noir auto                 # 扫描 + 分类 + 生成处置计划（dry-run）
 noir auto --apply         # 执行安全的 appops 动作（可回滚）
@@ -335,7 +337,8 @@ noir block com.example.app --apply
 | `--fail-on-score <n>` | 有应用分数 ≥ N 时退出码为 1，适合 CI |
 | `--key <file>` | 签名密钥（默认 `~/.noir/keys/report-signing.pk8`） |
 | `--sig <file>` | 校验时指定签名文件（默认 `report.sig.json`） |
-| `--force` | 覆盖已有的签名密钥 |
+| `--policy <file>` | 策略文件（默认 `noir.policy.json`） |
+| `--force` | 覆盖已有的签名密钥或策略文件 |
 | `--adb <path>` / `--jadx <path>` | 手动指定工具路径 |
 | `--yes` | 自动化场景下跳过确认 |
 
@@ -506,6 +509,65 @@ noir verify noir-out --json # 机器可读
 noir scan --out shared && noir sign shared
 ```
 
+## 策略基线：`noir policy`
+
+`noir diff` 回答“这次和上次比变了吗”，`noir policy` 回答“这台手机现在还应不应该长这样”。
+它把一次扫描变成可版本化的基线，不需要常驻进程，cron / 计划任务 / CI 都能跑。
+
+```bash
+# 从当前报告生成基线（第一次）
+noir policy init --report noir-out
+
+# 以后每次扫描后检查漂移；有新增权限/端点/分数上升就退出 1
+noir scan --out noir-out
+noir policy check --report noir-out
+```
+
+基线文件 `noir.policy.json` 是可读 JSON，包含每个应用的分数、分类、权限和端点，以及规则：
+
+```json
+{
+  "rules": {
+    "minScore": 0,
+    "newAppScore": 12,
+    "maxScore": 40,
+    "forbidPermissions": ["READ_SMS", "RECORD_AUDIO"],
+    "forbidHosts": ["*.doubleclick.net"]
+  },
+  "apps": {
+    "com.example.a": {
+      "score": 18,
+      "category": "TELEMETRY",
+      "permissions": ["INTERNET", "READ_CONTACTS"],
+      "endpoints": ["https://api.example.com/v1"]
+    }
+  }
+}
+```
+
+检查内容：
+
+- **新增权限 / 新增端点**：基线里没有的就报
+- **分数上升**：任何上升都报（`old -> new`）
+- **新装应用**：分数 ≥ `newAppScore` 报
+- **禁止项**：`forbidPermissions` / `forbidHosts`（支持 `*.example.com`）
+- **全局上限**：任何应用分数 > `maxScore`
+- **移除应用**：只提示，不算违规
+
+```bash
+# 生成基线时直接写规则，不用手改 JSON
+noir policy init --report noir-out \
+  --forbid-permission READ_SMS,RECORD_AUDIO \
+  --forbid-host '*.doubleclick.net,*.ads.example' \
+  --new-app-score 15 --max-score 35
+
+# 机器可读，适合流水线
+noir policy check --report noir-out --json
+```
+
+退出码 1 表示有违规，0 表示和基线一致。`--min-score` 可以让基线只关心高风险应用，
+低于该分数的应用不会因为新装而误报。
+
 ## DeepScan：一条命令反编译 + 处置
 
 ```bash
@@ -637,6 +699,7 @@ IP、`localhost` 和带 `test`/`staging` 的域名会被自动剔除。
 - [x] 扫描历史与趋势（`noir history`）
 - [x] CI 输出（SARIF / JUnit / `--fail-on-score`）
 - [x] 扫描结果签名（Ed25519）
+- [x] 策略基线与漂移检查（`noir policy`）
 
 ## 免责声明
 

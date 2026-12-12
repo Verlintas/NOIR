@@ -144,6 +144,7 @@
       <div class="card"><div class="k">历史</div><h3>风险随时间漂移</h3><p>每次扫描自动存快照。<code>noir history</code> 显示新装应用、上升的分数和新增上报域名。</p></div>
       <div class="card"><div class="k">CI</div><h3>让流水线失败</h3><p>SARIF、JUnit XML 和 <code>--fail-on-score</code>，接进 GitHub Code Scanning、Jenkins 或 GitLab。</p></div>
       <div class="card"><div class="k">签名</div><h3>报告可以验真</h3><p>对 <code>report.json</code> 做 Ed25519 签名。<code>noir verify</code> 会拒绝任何被改过的分数或端点。</p></div>
+      <div class="card"><div class="k">基线</div><h3>先清白，再漂移</h3><p>把干净状态存成基线。<code>noir policy check</code> 在新增权限、端点或分数上升时退出 1。</p></div>
       <div class="card"><div class="k">便携包</div><h3>双击即用</h3><p>macOS、Windows、Linux 自带运行时。不需要 JDK、账号或遥测。</p></div>
     </div>
   </section>

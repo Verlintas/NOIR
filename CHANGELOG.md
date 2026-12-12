@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`noir policy`** — turn a report into a versioned baseline and check for
+  drift later. `noir policy init` writes `noir.policy.json`; `noir policy check`
+  exits 1 on new permissions, new endpoints, score increases, new apps above a
+  threshold, forbidden permissions/hosts, or any app above `maxScore`. No daemon,
+  so cron, Task Scheduler and CI can run it. `--json` is machine-readable.
+
 ### Fixed
 
 - **Windows portable launcher** — `Start NOIR.bat` now calls the jpackage
