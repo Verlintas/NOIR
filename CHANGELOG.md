@@ -12,6 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   exits 1 on new permissions, new endpoints, score increases, new apps above a
   threshold, forbidden permissions/hosts, or any app above `maxScore`. No daemon,
   so cron, Task Scheduler and CI can run it. `--json` is machine-readable.
+- **`noir plan`** — show the app-ops plan from a report without a device.
+  `--simulate` estimates the score reduction from revoking sensitive permissions
+  and blocking tracker hosts, keeps functional hosts, and lists what may break
+  (SMS verification, contacts, push, login).
+- **`noir undo`** — read `rollback.txt` / `block-rollback.txt` and restore AppOps
+  modes or reinstall user-uninstalled apps. Dry-run by default; `--apply` executes
+  and exits 1 on any failure.
 
 ### Fixed
 

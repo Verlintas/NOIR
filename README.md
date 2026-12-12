@@ -312,6 +312,10 @@ noir sign noir-out                        # 给 report.json 签名，生成 repo
 noir verify noir-out                      # 校验报告是否被改过
 noir policy init --report noir-out        # 从报告生成 noir.policy.json 基线
 noir policy check --report noir-out       # 对比基线，漂移时退出码 1
+noir plan --report noir-out               # 查看当前的 appops 计划
+noir plan --simulate --report noir-out    # 模拟撤销权限/拦截追踪域名后的风险
+noir undo --report noir-out               # dry-run：查看回滚命令
+noir undo --apply --report noir-out       # 执行回滚
 noir ui                   # 扫描并渲染仪表盘
 noir auto                 # 扫描 + 分类 + 生成处置计划（dry-run）
 noir auto --apply         # 执行安全的 appops 动作（可回滚）
@@ -568,6 +572,41 @@ noir policy check --report noir-out --json
 退出码 1 表示有违规，0 表示和基线一致。`--min-score` 可以让基线只关心高风险应用，
 低于该分数的应用不会因为新装而误报。
 
+## 计划与回滚：`noir plan` / `noir undo`
+
+先看要做什么，再决定做不做：
+
+```bash
+noir plan --report noir-out            # 当前的 appops 计划 + 回滚命令
+noir plan --simulate --report noir-out # 模拟：撤销权限/拦截追踪域名能降多少分
+```
+
+`--simulate` 会逐个应用给出：
+
+```
+com.example.a  score 26 -> 12 (-14)
+  revoke  READ_SMS, READ_CONTACTS  (-12)
+  block   track.example.com        (-3)
+  keep    push.example.com
+  may break: 短信验证码, 联系人同步
+```
+
+- `revoke`：撤销所有敏感权限后的分数，以及可能影响的功能
+- `block`：在撤销权限的基础上再拦截追踪域名，边际收益单独列出
+- `keep`：功能域名（推送/登录/更新/支付），**不要拦**
+- `review`：用途不明，需要人工判断
+
+`noir undo` 读取 `rollback.txt` / `block-rollback.txt`，把 appops 模式恢复、把
+`pm uninstall --user` 卸掉的应用装回来：
+
+```bash
+noir undo --report noir-out          # dry-run，只打印命令
+noir undo --apply --report noir-out  # 执行，任何一条失败退出码 1
+noir undo --apply --report noir-out --json
+```
+
+回滚文件里的 serial 默认照用；换过设备/需要指定时加 `--serial <id>`。
+
 ## DeepScan：一条命令反编译 + 处置
 
 ```bash
@@ -700,6 +739,7 @@ IP、`localhost` 和带 `test`/`staging` 的域名会被自动剔除。
 - [x] CI 输出（SARIF / JUnit / `--fail-on-score`）
 - [x] 扫描结果签名（Ed25519）
 - [x] 策略基线与漂移检查（`noir policy`）
+- [x] 计划模拟与一键回滚（`noir plan --simulate` / `noir undo`）
 
 ## 免责声明
 

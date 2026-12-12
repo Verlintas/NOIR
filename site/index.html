@@ -145,6 +145,7 @@
       <div class="card"><div class="k">CI</div><h3>Fail the build</h3><p>SARIF, JUnit XML and <code>--fail-on-score</code> put the audit in GitHub Code Scanning, Jenkins or GitLab.</p></div>
       <div class="card"><div class="k">SIGNED</div><h3>Reports you can verify</h3><p>Ed25519 signatures on <code>report.json</code>. <code>noir verify</code> rejects any edited score or endpoint.</p></div>
       <div class="card"><div class="k">POLICY</div><h3>Baseline, then drift</h3><p>Snapshot a clean phone. <code>noir policy check</code> exits 1 on new permissions, endpoints or score increases.</p></div>
+      <div class="card"><div class="k">SIMULATE</div><h3>Know before you break</h3><p><code>noir plan --simulate</code> shows the score drop, the hosts to keep, and what may stop working.</p></div>
       <div class="card"><div class="k">PORTABLE</div><h3>Double-click builds</h3><p>Bundled runtime on macOS, Windows and Linux. No JDK, no account, no telemetry.</p></div>
     </div>
   </section>
