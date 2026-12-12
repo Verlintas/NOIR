@@ -113,21 +113,18 @@ internal fun renderSimulation(reportPath: String, sim: Simulation): String = bui
 
     sim.apps.forEach { simulated ->
         val app = simulated.app
+        val delta = if (simulated.reduction > 0) "(${signed(-simulated.reduction)})" else "(no change)"
         appendLine(
             "${app.pkg}  score ${app.score} -> ${simulated.afterBoth} " +
-                "(${signed(-simulated.reduction)})  [${app.category.localized(LANG)}]"
+                "$delta  [${app.category.localized(LANG)}]"
         )
         if (app.permissions.isNotEmpty()) {
-            appendLine(
-                "  revoke  ${app.permissions.joinToString()}  " +
-                    "(${signed(-simulated.revokeReduction)})"
-            )
+            val revokeDelta = if (simulated.revokeReduction > 0) "  (${signed(-simulated.revokeReduction)})" else ""
+            appendLine("  revoke  ${app.permissions.joinToString()}$revokeDelta")
         }
         if (simulated.trackerHosts.isNotEmpty()) {
-            appendLine(
-                "  block   ${simulated.trackerHosts.joinToString()}  " +
-                    "(${signed(-simulated.blockReduction)})"
-            )
+            val blockDelta = if (simulated.blockReduction > 0) "  (${signed(-simulated.blockReduction)})" else ""
+            appendLine("  block   ${simulated.trackerHosts.joinToString()}$blockDelta")
         }
         if (simulated.functionalHosts.isNotEmpty()) {
             appendLine("  keep    ${simulated.functionalHosts.joinToString()}")
