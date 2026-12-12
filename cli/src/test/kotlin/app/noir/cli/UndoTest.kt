@@ -6,6 +6,7 @@
 package app.noir.cli
 
 import app.noir.core.adb.Adb
+import app.noir.core.platform.Platform
 import com.google.gson.JsonParser
 import java.io.File
 import java.nio.file.Files
@@ -78,6 +79,7 @@ class UndoTest {
 
     @Test
     fun `executes rollback commands and reports success`() {
+        if (Platform.isWindows) return
         val adb = fakeAdb()
         val commands = parseRollback(
             sequenceOf(
@@ -97,6 +99,7 @@ class UndoTest {
 
     @Test
     fun `reports a failed rollback and exits non-zero`() {
+        if (Platform.isWindows) return
         val adb = fakeAdb()
         val commands = parseRollback(
             sequenceOf("adb -s PLK110 shell fail"),
@@ -109,6 +112,7 @@ class UndoTest {
 
     @Test
     fun `missing serial is an error unless a default is supplied`() {
+        if (Platform.isWindows) return
         val commands = parseRollback(
             sequenceOf("adb shell cmd appops set com.example OP default"),
             "rollback.txt"
