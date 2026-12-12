@@ -3,6 +3,60 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] — 2026-12-12
+
+### Fixed
+
+- **Shared UID permissions are no longer merged into every package.** The
+  report now separates `permissions` (this package's manifest requests),
+  `grantedPermissions` (granted to this package) and `uidPermissions` (granted
+  to the shared UID). A small `android.uid.system` component no longer inherits
+  SMS, camera and contacts from its neighbours, and the score no longer counts
+  the union.
+- **`leaks` no longer fabricates data-to-host pairs.** The old field was a
+  Cartesian product (every data type × every upload host). It is now empty;
+  `dataTypes` and `uploadHosts` are two independent observations.
+- **Static scanning covers more than dex.** `resources.arsc` (compiled
+  `strings.xml`), `assets/`, `res/raw/` and native `.so` files are scanned, and
+  `ws://`, `wss://`, `coap://`, `coaps://` and `ftp://` are recognised. The
+  carrier URL that lived only in resources is no longer missed.
+- **Endpoint sanitizer.** Templates (`%s`), loopback/RFC1918, documentation and
+  schema hosts, HTML/CSS debris and single-letter TLDs are dropped. Ignored
+  documentation domains now match subdomains (`commons.apache.org`), and push
+  transports (`umengcloud`, `tpns`) are functional, not trackers.
+- **Vendor attribution is package-prefix only.** A Baidu/Google SDK inside a
+  bank or tax app no longer labels the app as Baidu/Google. Known Chinese
+  publishers (税务局, 招商银行, 知乎, 12306, WPS, 建设银行, 芒果TV…) have package
+  rules.
+- **Accessibility/sync/health apps** (TalkBack, contacts sync adapter, Huawei
+  Health) are no longer labelled telemetry/ad, and a system component with no
+  upload host no longer gets a DNS-block reason.
+- **Coverage is observable.** `coverage.txt` lists packages on the device,
+  candidates, every skip reason (no INTERNET, no sensitive permission, no APK
+  path, ignored, `--only`, `--user-only`) and the packages in each bucket, plus
+  failed endpoint scans. Stale uninstalled system packages in `dumpsys` are
+  filtered out, so they no longer trigger pointless pull fallbacks.
+- **Requested permissions come from the APK manifest.** The full `dumpsys
+  package` omits them for most packages and per-package dumpsys is very slow;
+  NOIR now reads `AndroidManifest.xml` from each installed APK (cached by
+  `package + versionCode` in `~/.noir/permissions-v1.tsv`). This recovers the
+  real request for shared-UID carrier apps and GMS without the 15-minute
+  per-package dumpsys pass.
+- **Carrier/OMA-DM components are first-class review items.** Components with
+  CoAP endpoints or a carrier category get a HIGH `REVIEW` recommendation, and
+  `plan.txt` lists those before generic telemetry reviews, together with DNS
+  tier counts.
+
+### Added
+
+- `versionName`, `versionCode`, `grantedPermissions`, `uidPermissions`,
+  `scoreReasons` and `endpointsTruncated` in `report.json` / `report.csv`;
+  version, score breakdown and shared-UID rows in `report.md` / `report.html`.
+- `ws`/`coap` endpoints count as command channels; tracker hosts count as
+  upload evidence even when the path has no `/collect`.
+- Caches are versioned (`endpoints-v4.tsv`, `permissions-v1.tsv`) so an upgrade
+  re-reads APKs with the new resource/native scanner.
+
 ## [0.7.0] — 2026-12-12
 
 ### Added

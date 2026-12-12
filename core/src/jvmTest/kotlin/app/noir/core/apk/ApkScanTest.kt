@@ -62,6 +62,31 @@ class ApkScanTest {
     }
 
     @Test
+    fun `scans resources and native libraries`() {
+        val file = apk(
+            "rich.apk",
+            mapOf(
+                "resources.arsc" to "http://zzhc.vnet.cn/".toByteArray(),
+                "assets/config.json" to "{\"api\":\"https://assets.example.com/v1\"}".toByteArray(),
+                "lib/arm64-v8a/libnative.so" to "https://native.example.com/collect".toByteArray()
+            )
+        )
+        val urls = ApkScan.urls(file).toSet()
+        assertTrue(urls.contains("http://zzhc.vnet.cn/"))
+        assertTrue(urls.contains("https://assets.example.com/v1"))
+        assertTrue(urls.contains("https://native.example.com/collect"))
+    }
+
+    @Test
+    fun `extracts websocket and coap schemes`() {
+        val body = "wss://ws.example.com/socket\ncoaps://coap.example.com/rd"
+        val file = apk("schemes.apk", mapOf("classes.dex" to body.toByteArray()))
+        val urls = ApkScan.urls(file).toSet()
+        assertTrue(urls.contains("wss://ws.example.com/socket"))
+        assertTrue(urls.contains("coaps://coap.example.com/rd"))
+    }
+
+    @Test
     fun `default limit matches the device side`() {
         assertEquals(1_000, ApkScan.URL_LIMIT)
     }

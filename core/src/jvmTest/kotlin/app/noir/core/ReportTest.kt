@@ -78,6 +78,41 @@ class ReportTest {
     }
 
     @Test
+    fun `report separates requested granted and shared uid permissions`() {
+        val entry = AppEntry(
+            pkg = "com.example.uid",
+            uid = "1000",
+            isSystem = true,
+            debuggable = false,
+            installer = null,
+            permissions = listOf("INTERNET", "READ_SMS"),
+            endpoints = listOf("https://track.example.com/collect"),
+            score = 8,
+            category = Category.SYSTEM,
+            sharedUid = "android.uid.system",
+            versionName = "1.2.3",
+            versionCode = "123",
+            grantedPermissions = listOf("INTERNET"),
+            uidPermissions = listOf("READ_SMS", "CAMERA")
+        )
+        val json = Report.json(Device("s", "device"), listOf(entry))
+        assertTrue(json.contains("\"versionName\": \"1.2.3\""))
+        assertTrue(json.contains("\"versionCode\": \"123\""))
+        assertTrue(json.contains("\"grantedPermissions\": [\"INTERNET\"]"))
+        assertTrue(json.contains("\"uidPermissions\": [\"READ_SMS\", \"CAMERA\"]"))
+        assertTrue(json.contains("\"scoreReasons\": {"))
+        assertTrue(json.contains("\"leaks\": {}"))
+
+        val md = Report.markdown(Device("s", "device"), listOf(entry))
+        assertTrue(md.contains("shared UID perms"))
+        assertTrue(md.contains("version: 1.2.3"))
+
+        val html = Report.html(Device("s", "device"), listOf(entry))
+        assertTrue(html.contains("Shared UID permissions"))
+        assertTrue(html.contains("Score 8"))
+    }
+
+    @Test
     fun `english report is fully translated and keeps stable keys`() {
         val entry = AppEntry(
             pkg = "com.example",
@@ -120,7 +155,7 @@ class ReportTest {
         assertTrue(json.contains("\"category\": \"telemetry\""))
         assertTrue(json.contains("\"categoryKey\": \"TELEMETRY\""))
         assertTrue(json.contains("\"actionKey\": \"APPOP_USAGE_STATS\""))
-        assertTrue(json.contains("\"leaksByType\": {\"SMS\":"))
+        assertTrue(json.contains("\"leaksByType\": {}"))
         assertTrue(html.contains("<html lang=\"en\">"))
     }
 

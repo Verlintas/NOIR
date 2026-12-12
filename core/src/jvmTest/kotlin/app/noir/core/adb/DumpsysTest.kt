@@ -183,6 +183,37 @@ class DumpsysTest {
     }
 
     @Test
+    fun `keeps manifest requests separate from shared uid grants`() {
+        val text = dump(
+            "  Package [com.huawei.tiny] (a):",
+            "    appId=1000",
+            "    sharedUser=SharedUserSetting{def android.uid.system/1000}",
+            "    versionName=1.0",
+            "    versionCode=1",
+            "    requested permissions:",
+            "      android.permission.INTERNET",
+            "      android.permission.READ_SMS",
+            "    install permissions:",
+            "      android.permission.INTERNET: granted=true",
+            "Shared users:",
+            "  SharedUser [android.uid.system] (def):",
+            "    appId=1000",
+            "    Packages",
+            "      PackageSetting{a com.huawei.tiny/1000}",
+            "    install permissions:",
+            "      android.permission.CAMERA: granted=true"
+        )
+
+        val meta = Dumpsys.parse(text).getValue("com.huawei.tiny")
+        assertEquals(setOf("INTERNET", "READ_SMS"), meta.requestedPerms)
+        assertEquals(setOf("INTERNET"), meta.grantedPerms)
+        assertEquals(setOf("CAMERA"), meta.sharedPerms)
+        assertTrue(meta.perms.contains("CAMERA"), "compat set still includes shared grants")
+        assertEquals("1.0", meta.versionName)
+        assertEquals("1", meta.versionCode)
+    }
+
+    @Test
     fun `parses codePath for the package path fallback`() {
         val meta = Dumpsys.parse(
             dump(

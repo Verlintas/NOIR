@@ -61,22 +61,47 @@ object Rules {
 
     fun isUpload(url: String): Boolean = UPLOAD.containsMatchIn(pathOf(url))
 
-    fun isCommand(url: String): Boolean = COMMAND.containsMatchIn(pathOf(url))
+    fun isCommand(url: String): Boolean {
+        if (COMMAND.containsMatchIn(pathOf(url))) return true
+        // WebSocket and CoAP are bidirectional channels: chat/push apps use
+        // them for more than a one-way upload, and carrier OMA-DM uses CoAP.
+        return when (url.substringBefore("://").lowercase()) {
+            "ws", "wss", "coap", "coaps" -> true
+            else -> false
+        }
+    }
+
+    private fun isTrackerHost(url: String): Boolean {
+        val host = Exposure.hostOf(url) ?: return false
+        return !Domains.isIgnored(host) && !Domains.isTestHost(host) &&
+            Domains.classify(host) == DomainClass.TRACKER
+    }
 
     fun score(
         permissions: List<String>,
         endpoints: List<String>,
         isSystem: Boolean,
         debuggable: Boolean
-    ): Int {
-        var s = permissions.size
-        if ("QUERY_ALL_PACKAGES" in permissions) s += 2
-        if ("READ_PRIVILEGED_PHONE_STATE" in permissions) s += 3
-        if ("FOREGROUND_SERVICE_MEDIA_PROJECTION" in permissions) s += 4
-        if (isSystem) s += 2
-        if (debuggable) s += 2
-        if (endpoints.any { isCommand(it) }) s += 2
-        if (endpoints.any { isUpload(it) }) s += 3
-        return s
+    ): Int = breakdown(permissions, endpoints, isSystem, debuggable).values.sum()
+
+    /** The same points `score` adds, so the report can explain the number. */
+    fun breakdown(
+        permissions: List<String>,
+        endpoints: List<String>,
+        isSystem: Boolean,
+        debuggable: Boolean
+    ): Map<String, Int> {
+        val parts = LinkedHashMap<String, Int>()
+        if (permissions.isNotEmpty()) parts["permissions"] = permissions.size
+        if ("QUERY_ALL_PACKAGES" in permissions) parts["query_all_packages"] = 2
+        if ("READ_PRIVILEGED_PHONE_STATE" in permissions) parts["privileged_phone_state"] = 3
+        if ("FOREGROUND_SERVICE_MEDIA_PROJECTION" in permissions) parts["media_projection"] = 4
+        if (isSystem) parts["system"] = 2
+        if (debuggable) parts["debuggable"] = 2
+        if (endpoints.any { isCommand(it) }) parts["command_endpoints"] = 2
+        // A known tracker host is upload evidence even when the path has no
+        // /collect or /report keyword.
+        if (endpoints.any { isUpload(it) || isTrackerHost(it) }) parts["upload_endpoints"] = 3
+        return parts
     }
 }

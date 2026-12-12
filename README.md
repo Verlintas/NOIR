@@ -646,6 +646,7 @@ noir-out/
 ├── domains-other.txt         # 用途不明，导入前逐条判断
 ├── domains-functional.txt    # 推送/登录/更新/支付/商店/云同步，禁止拦截
 ├── domains.txt               # 等于 trackers（兼容旧脚本）
+├── coverage.txt              # 设备包总数、候选、跳过原因、失败项
 ├── plan.txt                  # 本次可执行的 appops
 ├── applied.txt               # 实际执行的命令、退出码、完整 stdout/stderr
 └── rollback.txt              # 回滚命令（成功后写入修改前的 AppOps 模式）
@@ -656,6 +657,19 @@ noir-out/
 **可安全拦截的追踪域名**、**必须保留的功能域名**（推送/登录/更新/支付）和
 **需要人工判断的域名**。每个应用的详情里也会列出 `may break`，避免“为了降分把功能拦坏”。
 
+## 如何读报告
+
+- `permissions` 是本应用 manifest **申请**的权限；`grantedPermissions` 是本应用实际授予；
+  `uidPermissions` 是共享 UID 授予（同 UID 的任何包都能用）。共享 UID 应用不要把三者混为一谈。
+- `dataTypes` 是权限能触达的数据类别，`uploadHosts` 是从 APK 里看到的端点。
+  NOIR **不声称**某个数据类型一定传到某个域名；`leaks` 字段保留但为空。
+- 扫描覆盖 `classes*.dex`、`resources.arsc`、`assets/`、`res/raw/`、`lib/**/*.so`；
+  支持 `http(s)`、`ws(s)`、`coap(s)`、`ftp`。运行时拼接的 URL 和纯域名仍可能漏。
+- 端点已过滤模板、内网/回环、文档地址和 HTML 残片；剩下的仍建议人工复核。
+- `coverage.txt` 说明哪些包没进报告、为什么；不要把它当成“设备上只有这些应用”。
+- `vendor` 只按包名前缀，不从 SDK 域名猜；查不到就是 `null`。
+- 分数是权限 + 端点 + 系统/调试状态的加权和，`scoreReasons` 给出明细；它是排序信号，不是判决。
+
 ## 隐私
 
 - 工具本身**不联网**：没有遥测、没有版本检查、没有崩溃上报
@@ -665,7 +679,10 @@ noir-out/
 
 ## 缓存
 
-扫描结果按 `设备/构建指纹 + 包名 + APK 路径` 缓存在 `~/.noir/endpoints-v3.tsv`。应用更新后路径变化会自动重新分析，失败/半截扫描不会写入缓存。
+端点按 `设备/构建指纹 + 包名 + APK 路径` 缓存在 `~/.noir/endpoints-v4.tsv`；
+清单权限按 `包名 + versionCode` 缓存在 `~/.noir/permissions-v1.tsv`。
+应用更新后版本/路径变化会自动重新分析，失败/半截扫描不会写入端点缓存。
+首次扫描需要读取每个 APK 的清单和端点，之后同一版本只扫描新增/变化的 APK。
 
 ---
 

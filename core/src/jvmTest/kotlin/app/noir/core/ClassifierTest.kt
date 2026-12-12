@@ -41,6 +41,22 @@ class ClassifierTest {
     }
 
     @Test
+    fun `accessibility sync adapters and health are not classified as ads`() {
+        assertEquals(
+            Category.TOOL,
+            Classifier.category("com.google.android.marvin.talkback", emptyList(), emptyList(), isSystem = true)
+        )
+        assertEquals(
+            Category.SYSTEM,
+            Classifier.category("com.google.android.syncadapters.contacts", emptyList(), emptyList(), isSystem = true)
+        )
+        assertEquals(
+            Category.TOOL,
+            Classifier.category("com.huawei.health", emptyList(), emptyList(), isSystem = true)
+        )
+    }
+
+    @Test
     fun `unknown system packages fall back to system instead of other`() {
         assertEquals(Category.SYSTEM, Classifier.category("com.unknown.system", emptyList(), emptyList(), isSystem = true))
         assertEquals(Category.OTHER, Classifier.category("com.unknown.user", emptyList(), emptyList(), isSystem = false))
@@ -68,24 +84,24 @@ class ClassifierTest {
     }
 
     @Test
-    fun `vendor falls back to domain suffix scoring`() {
-        assertEquals(
-            "Baidu",
-            Classifier.vendor("com.example.map", listOf("https://api.map.baidu.com/x", "https://bdstatic.com/y"))
-        )
-        assertEquals(
-            "Tencent",
+    fun `vendor does not guess from sdk domains`() {
+        // A Baidu/QQ map SDK inside an unknown app does not make that app Baidu/Tencent.
+        assertNull(Classifier.vendor("com.example.map", listOf("https://api.map.baidu.com/x", "https://bdstatic.com/y")))
+        assertNull(
             Classifier.vendor(
                 "com.example.chat",
                 listOf("https://a.qq.com/x", "https://b.tencent.com/y", "https://c.example.org/z")
             )
         )
+        assertNull(Classifier.vendor("com.example", listOf("https://api.sec.miui.com/x")))
+        assertNull(Classifier.vendor("com.example", listOf("https://cgicol.amap.com/x")))
     }
 
     @Test
-    fun `vendor detection uses domains`() {
-        assertEquals("Xiaomi", Classifier.vendor("com.example", listOf("https://api.sec.miui.com/x")))
-        assertEquals("Alibaba", Classifier.vendor("com.example", listOf("https://cgicol.amap.com/x")))
+    fun `known publishers are attributed by package prefix`() {
+        assertEquals("国家税务总局", Classifier.vendor("cn.gov.tax.its", emptyList()))
+        assertEquals("招商银行", Classifier.vendor("cmb.pb", emptyList()))
+        assertEquals("知乎", Classifier.vendor("com.zhihu.android", emptyList()))
     }
 
     @Test

@@ -67,16 +67,36 @@ object Advisor {
                 )
             }
 
+            val carrierChannel = app.category == Category.CARRIER ||
+                app.endpoints.any { it.startsWith("coap://") || it.startsWith("coaps://") }
+            if (carrierChannel) {
+                out += Recommendation(
+                    app.pkg,
+                    ActionType.REVIEW,
+                    "HIGH",
+                    when (lang) {
+                        Lang.ZH -> "运营商/OMA-DM 通道（CoAP 或运营商组件），拦截前需确认是否影响注册、VoLTE 或短信"
+                        Lang.EN -> "carrier/OMA-DM channel (CoAP or carrier component); verify before blocking registration, VoLTE or SMS"
+                    },
+                    autoSafe = false
+                )
+            }
+
             if ((app.category == Category.TELEMETRY || app.category == Category.ADS) && app.pkg !in CORE) {
+                val uploads = Exposure.uploadHosts(app)
                 out += Recommendation(
                     app.pkg,
                     ActionType.REVIEW,
                     if (app.isSystem) "HIGH" else "MED",
                     when {
-                        app.isSystem && lang == Lang.ZH ->
+                        app.isSystem && uploads.isNotEmpty() && lang == Lang.ZH ->
                             "遥测/广告类系统组件，无法卸载，建议 DNS 层拦截"
-                        app.isSystem ->
+                        app.isSystem && uploads.isNotEmpty() ->
                             "telemetry/ad system component; cannot uninstall, block at the DNS layer"
+                        app.isSystem && lang == Lang.ZH ->
+                            "系统组件带有遥测/广告 SDK，但未发现上报域名，建议人工复核"
+                        app.isSystem ->
+                            "system component with telemetry/ad SDK; no upload host found, review manually"
                         lang == Lang.ZH ->
                             "遥测/广告密度高，评估后决定是否保留"
                         else ->

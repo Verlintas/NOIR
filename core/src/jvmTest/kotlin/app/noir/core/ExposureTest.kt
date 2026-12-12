@@ -35,14 +35,22 @@ class ExposureTest {
     }
 
     @Test
-    fun `data is joined with upload hosts`() {
+    fun `declared data types and upload hosts stay separate`() {
         val entry = app(
             listOf("ACCESS_FINE_LOCATION", "READ_CONTACTS"),
             listOf("https://a.example.com/upload", "https://b.example.com/collect")
         )
-        val leaks = entry.leaks
-        assertEquals(setOf(DataType.LOCATION, DataType.CONTACTS), leaks.keys)
-        assertEquals(listOf("a.example.com", "b.example.com"), leaks.getValue(DataType.LOCATION))
+        // No static analysis can prove which data type reaches which host.
+        assertTrue(entry.leaks.isEmpty())
+        assertEquals(setOf(DataType.LOCATION, DataType.CONTACTS), entry.dataTypes)
+        assertEquals(listOf("a.example.com", "b.example.com"), Exposure.uploadHosts(entry))
+    }
+
+    @Test
+    fun `tracker hosts count as upload endpoints even on api paths`() {
+        val entry = app(listOf("READ_SMS"), listOf("https://track.example.com/v1/config"))
+        assertEquals(1, entry.uploadEndpoints.size)
+        assertEquals(listOf("track.example.com"), Exposure.uploadHosts(entry))
     }
 
     @Test

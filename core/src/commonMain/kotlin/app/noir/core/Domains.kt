@@ -45,9 +45,44 @@ object Domains {
         "githubusercontent.com",
         "codeberg.org",
         "schemas.microsoft.com",
+        "schemas.xmlsoap.org",
+        "openxmlformats.org",
+        "openoffice.org",
+        "oasis-open.org",
+        "openmobilealliance.org",
+        "example.org",
+        "example.net",
+        "developer.mozilla.org",
         "developer.android.com",
         "issuetracker.google.com",
         "youtrack.jetbrains.com",
+        "eclipse.org",
+        "kotlinlang.org",
+        "gradle.org",
+        "slf4j.org",
+        "json-schema.org",
+        "spring.io",
+        "reactjs.org",
+        "vuejs.org",
+        "nodejs.org",
+        "npmjs.com",
+        "bintray.com",
+        "purl.org",
+        "iptc.org",
+        "npes.org",
+        "ccil.org",
+        "schema.org",
+        "xmlns.com",
+        "jetbrains.com",
+        "oracle.com",
+        "startssl.com",
+        "wosign.com",
+        "digicert.com",
+        "globalsign.com",
+        "sectigo.com",
+        "letsencrypt.org",
+        "verisign.com",
+        "symantec.com",
         "localhost"
     )
 
@@ -56,7 +91,7 @@ object Domains {
     private val IPV6 = Regex("^[0-9a-fA-F:]+$")
 
     private val FUNCTIONAL_LABELS = setOf(
-        "push", "xmpush", "mipush", "fcm", "gcm", "mtalk", "firebase", "jpush", "getui",
+        "push", "xmpush", "mipush", "fcm", "gcm", "mtalk", "firebase", "jpush", "getui", "google",
         "account", "accounts", "login", "passport", "oauth", "sso", "signin",
         "update", "updater", "ota", "download", "dl",
         "pay", "mipay", "alipay", "unionpay", "wallet",
@@ -66,7 +101,14 @@ object Domains {
     )
 
     private val FUNCTIONAL_SUBSTRINGS = listOf(
-        "googleapis", "gstatic", "oppomobile", "heytapmobi"
+        "googleapis", "google.com", "gstatic", "oppomobile", "heytapmobi"
+    )
+
+    // Push transports are functional even when their labels also look like
+    // analytics (umengcloud, tpns). Blocking them silently kills notifications.
+    private val PUSH_LABELS = setOf(
+        "push", "xmpush", "mipush", "fcm", "gcm", "mtalk",
+        "umengcloud", "tpns", "getui", "jpush", "firebase"
     )
 
     private val BLOCK_EXACT = setOf(
@@ -79,7 +121,9 @@ object Domains {
         "telemetry", "umeng", "appsflyer", "adjust", "oceanengine", "zijieapi", "qplus",
         "snssdk", "cnzz", "growingio", "sensorsdata", "mixpanel", "amplitude", "pangle",
         "sigmob", "adashx", "pingma", "talkingdata", "bugtrace", "huatuo", "apmplus",
-        "coverage", "zxid", "oaid", "wkanx", "videoreport"
+        "coverage", "zxid", "oaid", "wkanx", "videoreport",
+        "doubleclick", "googlesyndication", "googleadservices", "adservice", "adsystem",
+        "app-measurement"
     )
 
     // These are safe to match inside a concatenated label (e.g.
@@ -117,6 +161,7 @@ object Domains {
     fun classify(host: String): DomainClass {
         val labels = host.lowercase().split('.')
         if (labels.any { it in TEST_LABELS }) return DomainClass.REVIEW
+        if (labels.any { it in PUSH_LABELS }) return DomainClass.FUNCTIONAL
 
         // Tracker labels win over generic functional labels: tracking.googleapis.evil.com
         // must not become "do not block" because it contains googleapis.
@@ -143,7 +188,7 @@ object Domains {
 
     fun isIgnored(host: String): Boolean {
         val lower = host.lowercase()
-        if (lower in IGNORED_HOSTS) return true
+        if (IGNORED_HOSTS.any { lower == it || lower.endsWith(".$it") }) return true
         if (IPV4.matches(lower)) return true
         if (lower.contains(':') && IPV6.matches(lower)) return true
         return false

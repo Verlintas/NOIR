@@ -42,12 +42,22 @@ object ManifestAnalyzer {
     private val COMPONENT_KINDS = setOf("activity", "activity-alias", "service", "receiver", "provider")
 
     fun analyze(apk: File): ManifestFacts? {
-        return try {
-        val bytes = ZipFile(apk).use { zip ->
-            val entry = zip.getEntry("AndroidManifest.xml") ?: return null
-            if (entry.size > 8L * 1024 * 1024) return null
-            zip.getInputStream(entry).use { it.readBytes() }
+        val bytes = try {
+            ZipFile(apk).use { zip ->
+                val entry = zip.getEntry("AndroidManifest.xml") ?: return null
+                if (entry.size > 8L * 1024 * 1024) return null
+                zip.getInputStream(entry).use { it.readBytes() }
+            }
+        } catch (_: Exception) {
+            return null
         }
+        return analyzeBytes(bytes)
+    }
+
+    /** Parses an `AndroidManifest.xml` already extracted from the APK. */
+    fun analyzeBytes(bytes: ByteArray): ManifestFacts? {
+        if (bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
+        return try {
         val nodes = Axml.parse(bytes)
         if (nodes.isEmpty()) return null
 

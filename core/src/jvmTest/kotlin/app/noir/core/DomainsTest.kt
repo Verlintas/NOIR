@@ -17,7 +17,7 @@ class DomainsTest {
         assertEquals(DomainClass.TRACKER, Domains.classify("applog.snssdk.com"))
         assertEquals(DomainClass.TRACKER, Domains.classify("tracking.miui.com"))
         assertEquals(DomainClass.TRACKER, Domains.classify("rttgpsreport.map.qq.com"))
-        assertEquals(DomainClass.TRACKER, Domains.classify("stat.api.tpns.tencent.com"))
+        assertEquals(DomainClass.FUNCTIONAL, Domains.classify("stat.api.tpns.tencent.com"))
 
         assertEquals(DomainClass.FUNCTIONAL, Domains.classify("api.push.oppomobile.com"))
         assertEquals(DomainClass.FUNCTIONAL, Domains.classify("android.googleapis.com"))
@@ -51,6 +51,8 @@ class DomainsTest {
     fun `infrastructure hosts and bare IPs are ignored`() {
         assertTrue(Domains.isIgnored("schemas.android.com"))
         assertTrue(Domains.isIgnored("www.w3.org"))
+        assertTrue(Domains.isIgnored("commons.apache.org"))
+        assertTrue(Domains.isIgnored("www.eclipse.org"))
         assertTrue(Domains.isIgnored("127.0.0.1"))
         assertTrue(Domains.isIgnored("183.36.108.226"))
         assertFalse(Domains.isIgnored("api.bilibili.com"))

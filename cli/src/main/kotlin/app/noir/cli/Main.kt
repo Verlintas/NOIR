@@ -17,14 +17,17 @@ import app.noir.core.IgnoreRules
 import app.noir.core.Lang
 import app.noir.core.Recommendation
 import app.noir.core.Report
+import app.noir.core.PermissionCache
 import app.noir.core.ReportMeta
 import app.noir.core.Rules
 import app.noir.core.Tui
+import app.noir.core.Urls
 import app.noir.core.localized
 import app.noir.core.adb.Adb
 import app.noir.core.adb.DeviceScan
 import app.noir.core.adb.Dumpsys
 import app.noir.core.adb.PackagePath
+import app.noir.core.adb.PkgMeta
 import app.noir.core.apk.ApkScan
 import app.noir.core.apk.ManifestAnalyzer
 import app.noir.core.apk.ManifestFacts
@@ -489,7 +492,18 @@ internal data class ScanResult(
     val adb: Adb,
     val ignore: IgnoreRules = IgnoreRules.EMPTY,
     /** Unfiltered by --min/--limit, so history reflects the whole device. */
-    val allApps: List<AppEntry> = apps
+    val allApps: List<AppEntry> = apps,
+    /** Packages that passed the INTERNET + sensitive + path filter. */
+    val candidates: Int = apps.size,
+    val skippedNoInternet: Int = 0,
+    val skippedNoSensitive: Int = 0,
+    val skippedNoPath: Int = 0,
+    val skippedIgnored: Int = 0,
+    val skippedOnly: Int = 0,
+    val skippedSystem: Int = 0,
+    val failedPackages: Set<String> = emptySet(),
+    val skippedPackages: Map<String, List<String>> = emptyMap(),
+    val unparsedPackages: Set<String> = emptySet()
 )
 
 private fun cmdScan(raw: List<String>) {
@@ -497,7 +511,7 @@ private fun cmdScan(raw: List<String>) {
     val result = performScan(args)
     val formats = parseFormats(args)
     val gate = scoreGate(args)
-    writeReports(result, emptyList(), formats, gate)
+    writeReports(result, Advisor.advise(result.apps, LANG), formats, gate)
 
     println()
     println("%5s  %-12s %-10s %-44s %s".format("SCORE", "CATEGORY", "VENDOR", "PACKAGE", "PERM/UPLOAD/CMD"))
@@ -1615,11 +1629,66 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
     val dump = adb.shell(device.serial, "dumpsys package", timeoutSec = 600)
     say("${dump.output.length / 1024} KiB")
 
-    val meta = Dumpsys.parse(dump.output)
+    val meta = java.util.concurrent.ConcurrentHashMap<String, PkgMeta>()
+    meta.putAll(Dumpsys.parse(dump.output))
     say("[*] parsed: ${meta.size}")
+    // The full `dumpsys package` omits `requested permissions` for most
+    // packages, and per-package dumpsys is very slow on older devices. Read
+    // the manifest from each installed APK instead; cache by versionCode.
+    meta.forEach { (pkg, m) ->
+        if (m.requestedPerms.isEmpty()) {
+            PermissionCache.get(pkg, m.versionCode)?.let { cached ->
+                meta[pkg] = m.copy(
+                    requestedPerms = cached.requested,
+                    grantedPerms = m.grantedPerms.ifEmpty { cached.granted }
+                )
+            }
+        }
+    }
+    val needManifest = paths.keys.filter { pkg ->
+        meta.containsKey(pkg) && meta[pkg]?.requestedPerms?.isEmpty() != false
+    }
+    if (needManifest.isNotEmpty()) {
+        say("[*] reading manifests for ${needManifest.size} package(s)")
+        val found = DeviceScan.manifests(
+            adb,
+            device.serial,
+            paths.filterKeys { it in needManifest }
+        ) { done, total ->
+            if (!QUIET && (done % 40 == 0 || done == total)) {
+                print("\r  manifests $done/$total")
+                System.out.flush()
+            }
+        }
+        if (!QUIET) println()
+        found.forEach { (pkg, facts) ->
+            val current = meta[pkg] ?: return@forEach
+            meta[pkg] = current.copy(
+                requestedPerms = facts.permissions,
+                versionName = current.versionName ?: facts.versionName
+            )
+            PermissionCache.put(pkg, current.versionCode, facts.permissions, current.grantedPerms)
+        }
+        PermissionCache.flush()
+    }
     // Some OEMs block or mangle `pm list packages`; dumpsys still carries a
-    // codePath for each package, so use it as the last path source.
-    val pathsFromDumpsys = meta.mapNotNull { (pkg, m) -> m.codePath?.let { pkg to it } }.toMap()
+    // codePath for each package, so use it as the last path source. Only keep
+    // names `pm list packages` actually reports: the dump also contains stale
+    // uninstalled system packages whose codePath is a directory, and pulling
+    // those accounts for most of the failed APKs.
+    val installedNames = runCatching { DeviceScan.packageNames(adb, device.serial) }
+        .getOrDefault(emptySet())
+    if (installedNames.isNotEmpty()) {
+        val stale = meta.keys.filter { it !in installedNames }
+        stale.forEach { meta.remove(it) }
+        if (stale.isNotEmpty()) say("[*] ignored ${stale.size} stale package(s) from dumpsys")
+    }
+    val pathsFromDumpsys = meta.mapNotNull { (pkg, m) ->
+        if (installedNames.isNotEmpty() && pkg !in installedNames) null
+        else m.codePath?.let { path ->
+            pkg to if (path.endsWith(".apk")) path else "$path/base.apk"
+        }
+    }.toMap()
     if (pathsFromDumpsys.isNotEmpty()) {
         val missing = pathsFromDumpsys.filterKeys { it !in paths }
         if (missing.isNotEmpty()) {
@@ -1660,13 +1729,46 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
             )
         }
     }
-    val candidates = meta.entries.filter { (pkg, m) ->
-        m.perms.contains("INTERNET") &&
-            m.perms.count { it in Rules.SENSITIVE } > 0 &&
-            paths.containsKey(pkg) &&
-            (!args.flag("user-only") || !m.isSystem) &&
-            !ignore.ignoresPackage(pkg) &&
-            (only == null || only.containsMatchIn(pkg))
+    val candidates = ArrayList<Pair<String, PkgMeta>>()
+    var skippedNoInternet = 0
+    var skippedNoSensitive = 0
+    var skippedNoPath = 0
+    var skippedIgnored = 0
+    var skippedOnly = 0
+    var skippedSystem = 0
+    val skipped = linkedMapOf<String, MutableList<String>>()
+    fun noteSkip(reason: String, pkg: String) {
+        skipped.getOrPut(reason) { mutableListOf() }.add(pkg)
+    }
+    meta.entries.forEach { (pkg, m) ->
+        val requested = m.requestedPerms.ifEmpty { m.grantedPerms.ifEmpty { m.perms } }
+        when {
+            !requested.contains("INTERNET") -> {
+                skippedNoInternet++
+                noteSkip("no INTERNET", pkg)
+            }
+            requested.none { it in Rules.SENSITIVE } -> {
+                skippedNoSensitive++
+                noteSkip("no sensitive permission", pkg)
+            }
+            !paths.containsKey(pkg) -> {
+                skippedNoPath++
+                noteSkip("no APK path", pkg)
+            }
+            ignore.ignoresPackage(pkg) -> {
+                skippedIgnored++
+                noteSkip("ignored by rules", pkg)
+            }
+            only != null && !only.containsMatchIn(pkg) -> {
+                skippedOnly++
+                noteSkip("filtered by --only", pkg)
+            }
+            args.flag("user-only") && m.isSystem -> {
+                skippedSystem++
+                noteSkip("skipped by --user-only", pkg)
+            }
+            else -> candidates += pkg to m
+        }
     }
     say("[*] candidates (internet + sensitive): ${candidates.size}")
     if (!ignore.isEmpty) {
@@ -1676,9 +1778,11 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
     val android = adb.shell(device.serial, "getprop ro.build.version.release").output.trim()
     val reportMeta = readReportMeta(adb, device, android).copy(minScore = minScore, limit = limit)
 
-    val targets = candidates.map { PackagePath(it.key, paths.getValue(it.key)) }
+    val targets = candidates.map { (pkg, _) -> PackagePath(pkg, paths.getValue(pkg)) }
     val endpoints = HashMap<String, List<String>>()
+    val truncated = HashMap<String, Boolean>()
     val missing = ArrayList<PackagePath>()
+    var failedPackages = emptySet<String>()
     val cacheScope = "${device.serial}|${reportMeta.fingerprint}|${reportMeta.sdk}"
 
     targets.forEach { target ->
@@ -1700,6 +1804,7 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
             val found = fresh.urls[target.pkg]
             if (found != null) {
                 endpoints[target.pkg] = found
+                truncated[target.pkg] = found.size >= ApkScan.URL_LIMIT
                 Cache.put(target.pkg, target.path, found, cacheScope)
             } else {
                 // Do not cache a pull/parse failure as "no endpoints".
@@ -1707,6 +1812,7 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
             }
         }
         Cache.flush()
+        failedPackages = fresh.failed
         if (fresh.failed.isNotEmpty()) {
             say("[!] ${fresh.failed.size} APK(s) could not be analysed; they will be retried next scan")
         }
@@ -1715,8 +1821,14 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
     }
 
     val scored = candidates.map { (pkg, m) ->
-        val perms = m.perms.filter { it in Rules.SENSITIVE }
-        val urls = ignore.filterEndpoints(endpoints[pkg].orEmpty())
+        // Never copy the shared-UID grant into a package's own permission list.
+        // If the dump has no requested block (common for /version/cust apps),
+        // the app's own request is unknown; `uidPermissions` carries the union.
+        val requested = m.requestedPerms.ifEmpty { m.grantedPerms }
+        val perms = requested.filter { it in Rules.SENSITIVE }
+        val granted = m.grantedPerms.filter { it in Rules.SENSITIVE }
+        val uidPerms = m.sharedPerms.filter { it in Rules.SENSITIVE }
+        val urls = Urls.sanitize(ignore.filterEndpoints(endpoints[pkg].orEmpty()))
         AppEntry(
             pkg = pkg,
             uid = m.appId,
@@ -1728,7 +1840,12 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
             score = Rules.score(perms, urls, m.isSystem, m.debuggable),
             category = Classifier.category(pkg, urls, perms, m.isSystem),
             vendor = Classifier.vendor(pkg, urls),
-            sharedUid = m.sharedUser
+            sharedUid = m.sharedUser,
+            versionName = m.versionName,
+            versionCode = m.versionCode,
+            grantedPermissions = granted,
+            uidPermissions = uidPerms,
+            endpointsTruncated = truncated[pkg] == true
         )
     }.sortedByDescending { it.score }
 
@@ -1736,7 +1853,28 @@ private fun performScan(args: Args, limitOverride: Int? = null): ScanResult {
         .filter { it.score >= minScore }
         .take(limit)
 
-    return ScanResult(device, apps, outDir, android, paths.size, paths, reportMeta, adb, ignore, scored)
+    return ScanResult(
+        device = device,
+        apps = apps,
+        outDir = outDir,
+        android = android,
+        installed = paths.size,
+        paths = paths,
+        meta = reportMeta,
+        adb = adb,
+        ignore = ignore,
+        allApps = scored,
+        candidates = candidates.size,
+        skippedNoInternet = skippedNoInternet,
+        skippedNoSensitive = skippedNoSensitive,
+        skippedNoPath = skippedNoPath,
+        skippedIgnored = skippedIgnored,
+        skippedOnly = skippedOnly,
+        skippedSystem = skippedSystem,
+        failedPackages = failedPackages,
+        skippedPackages = skipped.mapValues { it.value.sorted() },
+        unparsedPackages = paths.keys.filter { it !in meta.keys }.toSet()
+    )
 }
 
 private fun readReportMeta(adb: Adb, device: Device, android: String): ReportMeta {
@@ -1816,12 +1954,76 @@ private fun writeReports(
         result.ignore, formats, failOnScore
     )
     recordHistory(result.device, result.allApps, result.meta)
+    writeCoverage(result)
     val effective = effectiveActions(result.adb, result, recommendations)
     File(result.outDir, "plan.txt").writeText(
-        effective.joinToString("\n") { it.setCommand(result.meta.user) } + if (effective.isEmpty()) "" else "\n"
+        buildString {
+            appendLine("# appops (safe, reversible)")
+            if (effective.isEmpty()) appendLine("# none")
+            else effective.forEach { appendLine(it.setCommand(result.meta.user)) }
+            appendLine()
+            val export = Domains.export(result.apps)
+            appendLine(
+                "# DNS: ${export.trackers.size} tracker host(s) in domains-trackers.txt; " +
+                    "${export.review.size} review in domains-other.txt; " +
+                    "${export.functional.size} functional (keep)"
+            )
+            recommendations.filter { it.action == ActionType.REVIEW }
+                .sortedWith(
+                    compareBy(
+                        { if (it.reason.contains("OMA-DM")) 0 else 1 },
+                        { it.pkg }
+                    )
+                )
+                .take(20)
+                .forEach { appendLine("# review ${it.pkg}: ${it.reason}") }
+        }
     )
     // rollback.txt is written by applyCommands from the actual before-state.
     // A dry run or a later scan must never erase the last real rollback record.
+}
+
+internal fun coverageText(result: ScanResult): String {
+    val skipped = result.installed - result.candidates
+    return buildString {
+        appendLine("# NOIR coverage")
+        appendLine("# generated: ${result.meta.generatedAt}")
+        appendLine("# device: ${result.device.model} (${result.device.serial})")
+        appendLine("#")
+        appendLine("packages on device: ${result.installed}")
+        appendLine("candidates (INTERNET + sensitive + APK path): ${result.candidates}")
+        appendLine("analysed (after --min/--limit): ${result.apps.size}")
+        appendLine("not analysed: $skipped")
+        appendLine("  no INTERNET: ${result.skippedNoInternet}")
+        appendLine("  no sensitive permission: ${result.skippedNoSensitive}")
+        appendLine("  no APK path: ${result.skippedNoPath}")
+        appendLine("  ignored by rules: ${result.skippedIgnored}")
+        appendLine("  filtered by --only: ${result.skippedOnly}")
+        appendLine("  skipped by --user-only: ${result.skippedSystem}")
+        appendLine("  endpoint scan failed: ${result.failedPackages.size}")
+        result.failedPackages.sorted().forEach { appendLine("    $it") }
+        appendLine("  not found in dumpsys: ${result.unparsedPackages.size}")
+        result.unparsedPackages.sorted().forEach { appendLine("    $it") }
+        if (result.skippedPackages.isNotEmpty()) {
+            appendLine()
+            appendLine("skipped packages:")
+            result.skippedPackages.forEach { (reason, packages) ->
+                appendLine("  $reason (${packages.size}):")
+                packages.forEach { appendLine("    $it") }
+            }
+        }
+    }
+}
+
+private fun writeCoverage(result: ScanResult) {
+    File(result.outDir, "coverage.txt").writeText(coverageText(result))
+    if (result.installed > 0) {
+        val skippedTotal = result.installed - result.candidates
+        say(
+            "[*] coverage: ${result.candidates}/${result.installed} candidate(s)" +
+                if (skippedTotal > 0) ", $skippedTotal skipped (see coverage.txt)" else ""
+        )
+    }
 }
 
 private fun writeDomainFiles(outDir: File, apps: List<AppEntry>) {

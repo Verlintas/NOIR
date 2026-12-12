@@ -12,6 +12,7 @@ import app.noir.core.Device
 import app.noir.core.Lang
 import app.noir.core.Recommendation
 import app.noir.core.ReportMeta
+import app.noir.core.Urls
 import app.noir.core.localized
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -48,11 +49,16 @@ internal fun readFullReport(path: String): FullReport {
             debuggable = app.bool("debuggable"),
             installer = app.stringOrNull("installer"),
             permissions = app.strings("permissions"),
-            endpoints = app.strings("endpoints"),
+            endpoints = Urls.sanitize(app.strings("endpoints")),
             score = app.int("score") ?: 0,
             category = categoryOf(app.string("categoryKey"), app.string("category")),
             vendor = app.stringOrNull("vendor"),
-            sharedUid = app.stringOrNull("sharedUid")
+            sharedUid = app.stringOrNull("sharedUid"),
+            versionName = app.stringOrNull("versionName"),
+            versionCode = app.stringOrNull("versionCode"),
+            grantedPermissions = app.strings("grantedPermissions"),
+            uidPermissions = app.strings("uidPermissions"),
+            endpointsTruncated = app.bool("endpointsTruncated")
         )
     }
 

@@ -9,6 +9,7 @@ import app.noir.core.AppEntry
 import app.noir.core.Classifier
 import app.noir.core.IgnoreRules
 import app.noir.core.Rules
+import app.noir.core.Urls
 import app.noir.core.apk.ApkScan
 import app.noir.core.apk.ManifestAnalyzer
 import java.io.File
@@ -37,7 +38,8 @@ internal fun auditApks(
         val endpoints: LinkedHashSet<String> = LinkedHashSet(),
         var debuggable: Boolean = false,
         var targetSdk: String? = null,
-        var versionName: String? = null
+        var versionName: String? = null,
+        var truncated: Boolean = false
     )
 
     val grouped = LinkedHashMap<String, Acc>()
@@ -60,6 +62,7 @@ internal fun auditApks(
         acc.permissions += facts.permissions
         acc.endpoints += urls
         acc.debuggable = acc.debuggable || facts.debuggable == true
+        acc.truncated = acc.truncated || urls.size >= ApkScan.URL_LIMIT
         if (acc.targetSdk == null) acc.targetSdk = facts.targetSdk
         if (acc.versionName == null) acc.versionName = facts.versionName?.takeIf { it.isNotBlank() }
         scanned++
@@ -67,7 +70,7 @@ internal fun auditApks(
 
     val apps = grouped.map { (pkg, acc) ->
         val permissions = acc.permissions.filter { it in Rules.SENSITIVE }
-        val endpoints = ignore.filterEndpoints(acc.endpoints.toList())
+        val endpoints = Urls.sanitize(ignore.filterEndpoints(acc.endpoints.toList()))
         AppEntry(
             pkg = pkg,
             uid = "",
@@ -78,7 +81,9 @@ internal fun auditApks(
             endpoints = endpoints,
             score = Rules.score(permissions, endpoints, isSystem = false, debuggable = acc.debuggable),
             category = Classifier.category(pkg, endpoints, permissions, isSystem = false),
-            vendor = Classifier.vendor(pkg, endpoints)
+            vendor = Classifier.vendor(pkg, endpoints),
+            versionName = acc.versionName,
+            endpointsTruncated = acc.truncated
         )
     }
         .filter { it.score >= minScore }

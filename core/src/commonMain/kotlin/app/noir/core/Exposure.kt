@@ -74,12 +74,11 @@ object Exposure {
         app.uploadEndpoints.mapNotNull { hostOf(it) }.distinct().sorted()
 
     /**
-     * Correlation: data categories the app can read + hosts it can upload to.
-     * Empty when there is no upload endpoint — capability alone is not a leak.
+     * NOIR only observes declared permissions and endpoint strings; it cannot
+     * prove which data type reaches which host. Earlier versions returned the
+     * Cartesian product (every data type × every host), which read like real
+     * data flows. Keep the shape for compatibility but never invent a pairing:
+     * `dataTypes` and `uploadHosts` are two independent facts.
      */
-    fun leaks(app: AppEntry): Map<DataType, List<String>> {
-        val hosts = uploadHosts(app)
-        if (hosts.isEmpty()) return emptyMap()
-        return dataTypes(app.permissions).associateWith { hosts }
-    }
+    fun leaks(app: AppEntry): Map<DataType, List<String>> = emptyMap()
 }

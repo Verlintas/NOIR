@@ -8,6 +8,7 @@ package app.noir.cli
 import app.noir.core.Category
 import app.noir.core.IgnoreRules
 import app.noir.core.Lang
+import app.noir.core.Urls
 import app.noir.core.localized
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
@@ -117,7 +118,7 @@ internal fun readReport(path: String): ReportSnapshot {
             score = app.number("score"),
             category = app.string("category", "—"),
             permissions = app.stringList("permissions").sorted(),
-            endpoints = app.stringList("endpoints").sorted(),
+            endpoints = Urls.sanitize(app.stringList("endpoints")).sorted(),
             categoryKey = app.string("categoryKey").ifBlank { null }
         )
     }.associateBy { it.pkg }

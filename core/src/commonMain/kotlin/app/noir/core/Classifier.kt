@@ -84,36 +84,22 @@ object Classifier {
         VendorRule("NetEase", listOf("com.netease.", "com.online.163.")),
         VendorRule("Mihoyo", listOf("com.mihoyo.")),
         VendorRule("UnionPay", listOf("com.unionpay.")),
-        VendorRule("Umeng", listOf("com.umeng."))
-    )
-
-    private data class VendorDomain(val vendor: String, val domains: List<String>)
-
-    private val VENDOR_DOMAINS: List<VendorDomain> = listOf(
-        VendorDomain("Xiaomi", listOf("xiaomi.com", "miui.com", "mi.com", "xiaomi.net")),
-        VendorDomain("OPPO", listOf("heytap.com", "heytapmobi.com", "oppomobile.com", "coloros.com", "oplus.com", "nearme.com", "wanyol.com")),
-        VendorDomain("vivo", listOf("vivo.com.cn", "vivo.com", "iqoo.com")),
-        VendorDomain("Huawei", listOf("huawei.com", "hicloud.com", "hihonor.com")),
-        VendorDomain("Samsung", listOf("samsung.com", "samsungapps.com")),
-        VendorDomain("Tencent", listOf("qq.com", "tencent.com", "tencent-cloud.net", "weixin.qq.com")),
-        VendorDomain("Alibaba", listOf("alibaba.com", "aliyun.com", "taobao.com", "tmall.com", "amap.com", "ucweb.com", "uc.cn", "alipay.com")),
-        VendorDomain("Baidu", listOf("baidu.com", "bdstatic.com", "bcebos.com")),
-        VendorDomain("ByteDance", listOf("bytedance.com", "bytcdn.com", "zijieapi.com", "snssdk.com", "toutiao.com", "tiktokv.com", "pangle.io", "oceanengine.com")),
-        VendorDomain("Google", listOf("google.com", "googleapis.com", "gstatic.com", "youtube.com", "android.com")),
-        VendorDomain("Meta", listOf("facebook.com", "facebook.net", "instagram.com", "fb.com", "whatsapp.com")),
-        VendorDomain("Meituan", listOf("meituan.com", "dianping.com", "sankuai.com")),
-        VendorDomain("Pinduoduo", listOf("pinduoduo.com", "yangkeduo.com")),
-        VendorDomain("JD", listOf("jd.com", "360buy.com")),
-        VendorDomain("Bilibili", listOf("bilibili.com", "hdslb.com")),
-        VendorDomain("Kuaishou", listOf("kuaishou.com", "gifshow.com")),
-        VendorDomain("Weibo", listOf("weibo.com", "weibo.cn", "sina.com.cn")),
-        VendorDomain("Sogou", listOf("sogou.com", "sogoucdn.com")),
-        VendorDomain("iFlytek", listOf("iflytek.com", "voicecloud.cn")),
-        VendorDomain("NetEase", listOf("netease.com", "163.com", "126.net")),
-        VendorDomain("Mihoyo", listOf("mihoyo.com")),
-        VendorDomain("UnionPay", listOf("unionpay.com", "95516.com")),
-        VendorDomain("Umeng", listOf("umeng.com", "umengcloud.com")),
-        VendorDomain("Firebase", listOf("firebase.com", "firebaseio.com", "crashlytics.com"))
+        VendorRule("Umeng", listOf("com.umeng.")),
+        VendorRule("国家税务总局", listOf("cn.gov.tax.")),
+        VendorRule("招商银行", listOf("cmb.")),
+        VendorRule("金山", listOf("cn.wps.", "com.kingsoft.")),
+        VendorRule("中国铁路", listOf("com.mobileticket")),
+        VendorRule("建设银行", listOf("com.chinamworld.")),
+        VendorRule("知乎", listOf("com.zhihu.")),
+        VendorRule("芒果TV", listOf("com.hunantv.")),
+        VendorRule("迅雷", listOf("com.xunlei.")),
+        VendorRule("微软", listOf("com.microsoft.", "com.azure.")),
+        VendorRule("58同城", listOf("com.wuba")),
+        VendorRule("凤凰", listOf("com.phoenix.")),
+        VendorRule("优酷", listOf("com.youku.")),
+        VendorRule("中国移动", listOf("com.greenpoint.android.mc10086")),
+        VendorRule("中国电信", listOf("com.ct.client", "com.ct.")),
+        VendorRule("中国联通", listOf("com.unicom.", "com.chinaunicom."))
     )
 
     private val KNOWN: Map<String, Category> = mapOf(
@@ -143,29 +129,20 @@ object Classifier {
         "com.jingdong.app.mall" to Category.SHOPPING,
         "com.xunmeng.pinduoduo" to Category.SHOPPING,
         "tv.danmaku.bili" to Category.MEDIA,
-        "com.google.android.youtube" to Category.MEDIA
+        "com.google.android.youtube" to Category.MEDIA,
+        "com.google.android.marvin.talkback" to Category.TOOL,
+        "com.google.android.syncadapters.contacts" to Category.SYSTEM,
+        "com.huawei.health" to Category.TOOL
     )
 
-    fun vendor(pkg: String, endpoints: List<String>): String? {
+    /**
+     * Publisher attribution from the package prefix only. A Google/Umeng SDK
+     * host inside a bank app does not make the bank app Google; earlier
+     * endpoint scoring did exactly that.
+     */
+    fun vendor(pkg: String, @Suppress("UNUSED_PARAMETER") endpoints: List<String>): String? {
         val name = pkg.lowercase()
-        PACKAGE_RULES.firstOrNull { rule -> rule.prefixes.any { name.startsWith(it) } }
-            ?.let { return it.vendor }
-
-        val hosts = endpoints.mapNotNull { Exposure.hostOf(it) }
-            .filterNot { Domains.isIgnored(it) }
-
-        if (hosts.isEmpty()) return null
-
-        val scores = HashMap<String, Int>()
-        VENDOR_DOMAINS.forEach { vendor ->
-            hosts.forEach { host ->
-                if (vendor.domains.any { domain -> host == domain || host.endsWith(".$domain") }) {
-                    scores[vendor.vendor] = (scores[vendor.vendor] ?: 0) + 1
-                }
-            }
-        }
-
-        return scores.maxByOrNull { it.value }?.key
+        return PACKAGE_RULES.firstOrNull { rule -> rule.prefixes.any { name.startsWith(it) } }?.vendor
     }
 
     fun category(
@@ -184,7 +161,8 @@ object Classifier {
         fun urlHas(vararg keys: String) = keys.any { urls.contains(it) }
 
         val matched = when {
-            nameHas("dm.wo.com.cn", ".simactivate", "carrier") || urlHas("dm.wo.com.cn") -> Category.CARRIER
+            nameHas("dm.wo.com.cn", ".simactivate", "carrier") ||
+                urlHas("dm.wo.com.cn", "coap://", "coaps://") -> Category.CARRIER
             nameHas("inputmethod", ".ime", "sogou", "iflytek") -> Category.INPUT_METHOD
             nameHas("market", "vending", "appstore") -> Category.APP_STORE
             nameHas("pay", "wallet", "unionpay", "mipay", ".bank") -> Category.FINANCE
@@ -192,6 +170,9 @@ object Classifier {
             nameHas("bili", "youtube", "netflix", "spotify", "music", "video", "douyin", "kuaishou", "iqiyi", "youku") -> Category.MEDIA
             nameHas("browser", "chrome", "fileexplorer", "translator", "wps", "notes", "calculator", "recorder", "camera") -> Category.TOOL
             nameHas("migame", "gamecenter", "minigame", "roblox", "mihoyo", "tmgp", "game") -> Category.GAME
+            nameHas("talkback", "accessibility", "voiceaccess") -> Category.TOOL
+            nameHas("syncadapter", "syncadapters") -> Category.SYSTEM
+            nameHas(".health", "health.") -> Category.TOOL
             nameHas("tencent.mm", "whatsapp", "instagram", "telegram", "twitter", "facebook") -> Category.SOCIAL
             TELEMETRY.containsMatchIn(both) -> Category.TELEMETRY
             ADS.containsMatchIn(both) -> Category.ADS

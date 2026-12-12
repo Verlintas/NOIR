@@ -6,7 +6,10 @@
 package app.noir.core.adb
 
 import app.noir.core.apk.ApkScan
+import app.noir.core.apk.ManifestAnalyzer
+import app.noir.core.apk.ManifestFacts
 import java.io.File
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -98,6 +101,14 @@ object DeviceScan {
         return combined
     }
 
+    /** Package names installed for the current user; filters stale dumpsys entries. */
+    fun packageNames(adb: Adb, serial: String): Set<String> =
+        adb.shell(serial, "pm list packages", timeoutSec = 120).output
+            .lineSequence()
+            .map { it.trim().removePrefix("package:").trim() }
+            .filter { SAFE_PACKAGE.matches(it) }
+            .toSet()
+
     internal fun parsePackagePaths(output: String): Map<String, String> {
         val map = LinkedHashMap<String, String>()
         output.lineSequence().forEach { line ->
@@ -110,6 +121,55 @@ object DeviceScan {
             if (pkg.isNotEmpty() && path.isNotEmpty()) map[pkg] = path
         }
         return map
+    }
+
+    /**
+     * Reads `AndroidManifest.xml` from the installed APKs without pulling them.
+     * The full `dumpsys package` omits `requested permissions` for most
+     * packages, and per-package dumpsys is extremely slow on older devices.
+     * The manifest is small, so this is a handful of KB per app.
+     */
+    fun manifests(
+        adb: Adb,
+        serial: String,
+        paths: Map<String, String>,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): Map<String, ManifestFacts> {
+        if (paths.isEmpty()) return emptyMap()
+        if (adb.shell(serial, "command -v base64", timeoutSec = 10).output.isBlank()) {
+            return emptyMap()
+        }
+        val result = ConcurrentHashMap<String, ManifestFacts>()
+        val done = AtomicInteger(0)
+        val total = paths.size
+        val progressLock = Any()
+        val pool = Executors.newFixedThreadPool(minOf(6, total))
+        try {
+            val futures = paths.entries.map { (pkg, path) ->
+                pool.submit {
+                    try {
+                        val quoted = path.replace("'", "'\\''")
+                        val out = adb.shell(
+                            serial,
+                            "unzip -p '$quoted' AndroidManifest.xml 2>/dev/null | base64",
+                            timeoutSec = 30
+                        )
+                        if (out.ok && out.output.isNotBlank()) {
+                            val bytes = Base64.getMimeDecoder().decode(out.output.trim())
+                            ManifestAnalyzer.analyzeBytes(bytes)?.let { result[pkg] = it }
+                        }
+                    } catch (_: Exception) {
+                        // A missing or unreadable manifest is not fatal.
+                    } finally {
+                        synchronized(progressLock) { onProgress(done.incrementAndGet(), total) }
+                    }
+                }
+            }
+            futures.forEach { runCatching { it.get() } }
+        } finally {
+            pool.shutdownNow()
+        }
+        return result
     }
 
     fun hasDeviceTools(adb: Adb, serial: String): Boolean {
@@ -304,16 +364,24 @@ object DeviceScan {
               UNREADABLE=1
               break
             fi
-            DEXES=${'$'}(unzip -l "${'$'}apk" 2>/dev/null \
-              | sed -n 's/.* \(classes[0-9]*\.dex\)[[:space:]]*${'$'}/\1/p')
-            [ -z "${'$'}DEXES" ] && continue
-            # Stream one dex at a time: concatenating entries with `unzip -p`
-            # can merge the last string of one dex with the first of the next.
-            for dex in ${'$'}DEXES; do
+            # Scan dex, compiled resources (resources.arsc), assets, raw
+            # resources and native libraries. 0.7.0 only looked at dex and
+            # missed a carrier URL that lived in resources.arsc.
+            ENTRIES=${'$'}(unzip -l "${'$'}apk" 2>/dev/null | sed -n \
+              -e 's/.* \(classes[0-9]*\.dex\)[[:space:]]*${'$'}/\1/p' \
+              -e 's/.* \(resources\.arsc\)[[:space:]]*${'$'}/\1/p' \
+              -e 's/.* \(assets\/.*\)[[:space:]]*${'$'}/\1/p' \
+              -e 's/.* \(res\/raw\/.*\)[[:space:]]*${'$'}/\1/p' \
+              -e 's/.* \(lib\/.*\.so\)[[:space:]]*${'$'}/\1/p')
+            [ -z "${'$'}ENTRIES" ] && continue
+            # Stream one entry at a time: concatenating entries with `unzip -p`
+            # can merge the last string of one file with the first of the next.
+            for entry in ${'$'}ENTRIES; do
               [ "${'$'}LIMIT" -le 0 ] && break
-              URLS=${'$'}(unzip -p "${'$'}apk" "${'$'}dex" 2>/dev/null \
+              URLS=${'$'}(unzip -p "${'$'}apk" "${'$'}entry" 2>/dev/null \
+                | head -c 67108864 \
                 | strings \
-                | grep -oE 'https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]+' \
+                | grep -oE '(https?|wss?|coaps?|ftp)://[A-Za-z0-9._~:/?#@!&()*+,;=%-]+' \
                 | awk -v limit=${'$'}LIMIT '!seen[${'$'}0]++ { print; if (++n >= limit) exit }' \
                 | tr '\n' ' ')
               if [ -n "${'$'}URLS" ]; then

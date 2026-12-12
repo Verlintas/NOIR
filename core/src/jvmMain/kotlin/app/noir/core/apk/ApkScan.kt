@@ -21,7 +21,23 @@ object ApkScan {
     /** Longest printable run treated as a candidate URL. */
     private const val MAX_STRING = 2_048
 
-    private val URL = Regex("https?://[A-Za-z0-9._~:/?#@!&()*+,;=%-]{4,$MAX_STRING}")
+    private val URL = Regex(
+        "(?:https?|wss?|coaps?|ftp)://[A-Za-z0-9._~:/?#@!&()*+,;=%-]{4,$MAX_STRING}"
+    )
+
+    private val SCHEME_START = setOf('h', 'w', 'c', 'f')
+
+    /**
+     * Not just `classes*.dex`: URLs also live in `resources.arsc` (compiled
+     * `strings.xml`), `assets/`, `res/raw/` and native libraries. The 0.7.0
+     * report missed `http://zzhc.vnet.cn/` because it was only in resources.
+     */
+    private fun interesting(name: String): Boolean =
+        (name.startsWith("classes") && name.endsWith(".dex")) ||
+            name == "resources.arsc" ||
+            name.startsWith("assets/") ||
+            name.startsWith("res/raw/") ||
+            (name.startsWith("lib/") && name.endsWith(".so"))
 
     fun urls(apk: File, limit: Int = URL_LIMIT): List<String> {
         val out = LinkedHashSet<String>()
@@ -29,13 +45,13 @@ object ApkScan {
             val entries = zip.entries()
             while (entries.hasMoreElements() && out.size < limit) {
                 val entry = entries.nextElement()
-                if (!entry.name.startsWith("classes") || !entry.name.endsWith(".dex")) continue
+                if (entry.isDirectory || !interesting(entry.name)) continue
                 if (entry.size <= 0 || entry.size > 64L * 1024 * 1024) continue
                 try {
                     val bytes = zip.getInputStream(entry).use { it.readBytes() }
                     scan(bytes, out, limit)
                 } catch (_: Exception) {
-                    // Keep URLs already extracted from earlier dex entries.
+                    // Keep URLs already extracted from earlier entries.
                 }
             }
         }
@@ -46,16 +62,17 @@ object ApkScan {
         var i = 0
         val n = bytes.size
         while (i < n - 8 && out.size < limit) {
-            if (bytes[i] == 'h'.code.toByte()) {
+            val c = bytes[i].toInt() and 0xFF
+            if (c.toChar() in SCHEME_START) {
                 var j = i
                 while (j < n && j - i < MAX_STRING + 8) {
-                    val c = bytes[j].toInt() and 0xFF
-                    if (c <= 32 || c >= 127) break
+                    val b = bytes[j].toInt() and 0xFF
+                    if (b <= 32 || b >= 127) break
                     j++
                 }
                 if (j - i > 8) {
                     val s = String(bytes, i, j - i, Charsets.US_ASCII)
-                    if (s.startsWith("http://") || s.startsWith("https://")) {
+                    if (s.contains("://")) {
                         URL.find(s)?.value?.let { out.add(it) }
                     }
                 }

@@ -34,9 +34,23 @@ data class AppEntry(
     val score: Int,
     val category: Category = Category.OTHER,
     val vendor: String? = null,
-    val sharedUid: String? = null
+    val sharedUid: String? = null,
+    /** versionName declared by the package, when the device reports it. */
+    val versionName: String? = null,
+    val versionCode: String? = null,
+    /** Sensitive permissions actually granted to this package itself. */
+    val grantedPermissions: List<String> = emptyList(),
+    /** Sensitive permissions granted to the shared UID, usable by this package. */
+    val uidPermissions: List<String> = emptyList(),
+    /** True when endpoint extraction hit URL_LIMIT and may be incomplete. */
+    val endpointsTruncated: Boolean = false
 ) {
-    val uploadEndpoints: List<String> get() = endpoints.filter { Rules.isUpload(it) }
+    val uploadEndpoints: List<String> get() = endpoints.filter { url ->
+        Rules.isUpload(url) || Exposure.hostOf(url)?.let { host ->
+            !Domains.isIgnored(host) && !Domains.isTestHost(host) &&
+                Domains.classify(host) == DomainClass.TRACKER
+        } == true
+    }
     val commandEndpoints: List<String> get() = endpoints.filter { Rules.isCommand(it) }
 
     /** Data categories this app can read. */

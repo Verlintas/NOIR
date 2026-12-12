@@ -15,7 +15,7 @@ object Cache {
 
     private val dir = File(System.getProperty("user.home"), ".noir").apply { mkdirs() }
     // Bump when extraction logic changes: old entries may encode failed scans.
-    private const val CACHE_VERSION = "v3"
+    private const val CACHE_VERSION = "v4"
     private val file = File(dir, "endpoints-$CACHE_VERSION.tsv")
     private val map = HashMap<String, String>()
 

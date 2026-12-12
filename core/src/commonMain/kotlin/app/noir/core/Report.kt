@@ -44,12 +44,19 @@ object Report {
             sb.append("      \"categoryKey\": \"").append(a.category.name).append("\",\n")
             sb.append("      \"vendor\": ").append(a.vendor?.let { "\"${esc(it)}\"" } ?: "null").append(",\n")
             sb.append("      \"sharedUid\": ").append(a.sharedUid?.let { "\"${esc(it)}\"" } ?: "null").append(",\n")
+            sb.append("      \"versionName\": ").append(a.versionName?.let { "\"${esc(it)}\"" } ?: "null").append(",\n")
+            sb.append("      \"versionCode\": ").append(a.versionCode?.let { "\"${esc(it)}\"" } ?: "null").append(",\n")
             sb.append("      \"dataTypes\": ").append(array(a.dataTypes.map { it.localized(lang) })).append(",\n")
             sb.append("      \"dataTypeKeys\": ").append(array(a.dataTypes.map { it.name })).append(",\n")
             sb.append("      \"leaks\": ").append(leaksJson(a, lang)).append(",\n")
             sb.append("      \"leaksByType\": ").append(leaksByTypeJson(a)).append(",\n")
             sb.append("      \"score\": ").append(a.score).append(",\n")
+            sb.append("      \"scoreReasons\": ").append(scoreReasonsJson(a)).append(",\n")
+            sb.append("      \"endpointsTruncated\": ").append(a.endpointsTruncated).append(",\n")
             sb.append("      \"permissions\": ").append(array(a.permissions)).append(",\n")
+            sb.append("      \"grantedPermissions\": ").append(array(a.grantedPermissions)).append(",\n")
+            sb.append("      \"uidPermissions\": ").append(array(a.uidPermissions)).append(",\n")
+            sb.append("      \"uploadHosts\": ").append(array(Exposure.uploadHosts(a))).append(",\n")
             sb.append("      \"endpoints\": ").append(array(a.endpoints)).append("\n")
             sb.append("    }").append(if (i == apps.lastIndex) "" else ",").append("\n")
         }
@@ -103,9 +110,9 @@ object Report {
                 sb.append("| ").append(app.score)
                     .append(" | `").append(app.pkg).append("`")
                     .append(" | ").append(md(consequenceWhy(app, lang)))
-                    .append(" | ").append(md(trackers.joinToString(", ").ifBlank { "—" }))
-                    .append(" | ").append(md(functional.joinToString(", ").ifBlank { "—" }))
-                    .append(" | ").append(md(review.joinToString(", ").ifBlank { "—" }))
+                    .append(" | ").append(md(shortHosts(trackers)))
+                    .append(" | ").append(md(shortHosts(functional)))
+                    .append(" | ").append(md(shortHosts(review)))
                     .append(" |\n")
             }
             sb.append("\n")
@@ -162,6 +169,22 @@ object Report {
             sb.append(" · category: ").append(a.category.localized(lang))
             sb.append(" · vendor: ").append(a.vendor ?: "unknown")
             sb.append(" · shared uid: ").append(a.sharedUid ?: "—").append("\n")
+            val reasons = Rules.breakdown(a.permissions, a.endpoints, a.isSystem, a.debuggable)
+            if (reasons.isNotEmpty()) {
+                sb.append("- score: ").append(a.score).append(" (")
+                    .append(reasons.entries.joinToString(", ") { "${it.key} ${it.value}" })
+                    .append(")\n")
+            }
+            if (a.versionName != null || a.versionCode != null) {
+                sb.append("- version: ").append(a.versionName ?: "?").append(" (")
+                    .append(a.versionCode ?: "?").append(")\n")
+            }
+            if (a.grantedPermissions.isNotEmpty()) {
+                sb.append("- granted: ").append(a.grantedPermissions.joinToString(", ")).append("\n")
+            }
+            if (a.uidPermissions.isNotEmpty()) {
+                sb.append("- shared UID perms: ").append(a.uidPermissions.joinToString(", ")).append("\n")
+            }
             if (a.dataTypes.isNotEmpty()) {
                 sb.append("- data: ").append(a.dataTypes.joinToString(", ") { it.localized(lang) }).append("\n")
             }
@@ -182,6 +205,13 @@ object Report {
                 sb.append("- endpoints:\n")
                 a.endpoints.take(25).forEach { sb.append("  - `").append(it).append("`\n") }
             }
+            if (a.endpointsTruncated) {
+                sb.append("- endpoints truncated at 1000 (more may exist)\n")
+            }
+            val uploadHosts = Exposure.uploadHosts(a)
+            if (uploadHosts.isNotEmpty()) {
+                sb.append("- upload hosts: ").append(uploadHosts.joinToString(", ")).append("\n")
+            }
         }
         return sb.toString()
     }
@@ -201,8 +231,9 @@ object Report {
             "device_model", "device_serial", "android", "sdk", "generated_at",
             "package", "uid", "system", "debuggable", "score",
             "category", "category_key", "vendor", "installer", "shared_uid",
+            "version_name", "version_code", "granted_permissions", "uid_permissions",
             "data_types", "data_type_keys", "permissions",
-            "upload_hosts", "command_hosts", "endpoints"
+            "upload_hosts", "command_hosts", "endpoints", "endpoints_truncated"
         )
         sb.append(header.joinToString(",") { csvField(it) }).append("\r\n")
         apps.forEach { a ->
@@ -211,12 +242,16 @@ object Report {
                 a.pkg, a.uid, a.isSystem.toString(), a.debuggable.toString(), a.score.toString(),
                 a.category.localized(lang), a.category.name, a.vendor ?: "", a.installer ?: "",
                 a.sharedUid ?: "",
+                a.versionName ?: "", a.versionCode ?: "",
+                a.grantedPermissions.joinToString("; "),
+                a.uidPermissions.joinToString("; "),
                 a.dataTypes.joinToString("; ") { it.localized(lang) },
                 a.dataTypes.joinToString("; ") { it.name },
                 a.permissions.joinToString("; "),
                 a.uploadEndpoints.joinToString("; "),
                 a.commandEndpoints.joinToString("; "),
-                a.endpoints.joinToString("; ")
+                a.endpoints.joinToString("; "),
+                a.endpointsTruncated.toString()
             )
             sb.append(row.joinToString(",") { csvField(it) }).append("\r\n")
         }
@@ -318,7 +353,7 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
 """)
             apps.take(10).forEach { app ->
                 val (trackers, functional, review) = hostsByClass(app)
-                sb.append("""      <tr><td>${scoreHtml(app.score)}</td><td><span class="mono">${h(app.pkg)}</span></td><td>${h(consequenceWhy(app, lang))}</td><td>${h(trackers.joinToString(", ").ifBlank { "—" })}</td><td>${h(functional.joinToString(", ").ifBlank { "—" })}</td><td>${h(review.joinToString(", ").ifBlank { "—" })}</td></tr>
+                sb.append("""      <tr><td>${scoreHtml(app.score)}</td><td><span class="mono">${h(app.pkg)}</span></td><td>${h(consequenceWhy(app, lang))}</td><td>${h(shortHosts(trackers))}</td><td>${h(shortHosts(functional))}</td><td>${h(shortHosts(review))}</td></tr>
 """)
             }
             sb.append("""    </tbody>
@@ -421,7 +456,24 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
       <div class="detail">
 """)
             if (app.permissions.isNotEmpty()) {
-                sb.append("""        <h4>Permissions</h4><div class="tags">${app.permissions.joinToString(" ") { """<span class="tag">${h(it)}</span>""" }}</div>
+                sb.append("""        <h4>Permissions (requested)</h4><div class="tags">${app.permissions.joinToString(" ") { """<span class="tag">${h(it)}</span>""" }}</div>
+""")
+            }
+            if (app.grantedPermissions.isNotEmpty()) {
+                sb.append("""        <h4>Granted to this package</h4><div class="tags">${app.grantedPermissions.joinToString(" ") { """<span class="tag">${h(it)}</span>""" }}</div>
+""")
+            }
+            if (app.uidPermissions.isNotEmpty()) {
+                sb.append("""        <h4>Shared UID permissions</h4><p class="dim">Granted to ${h(app.sharedUid ?: "the shared UID")}; any package in it can use these.</p><div class="tags">${app.uidPermissions.joinToString(" ") { """<span class="tag">${h(it)}</span>""" }}</div>
+""")
+            }
+            val reasons = Rules.breakdown(app.permissions, app.endpoints, app.isSystem, app.debuggable)
+            if (reasons.isNotEmpty()) {
+                sb.append("""        <h4>Score ${app.score}</h4><div class="tags">${reasons.entries.joinToString(" ") { (key, points) -> """<span class="tag">${h(key)} +$points</span>""" }}</div>
+""")
+            }
+            if (app.endpointsTruncated) {
+                sb.append("""        <p class="dim">Endpoint extraction hit the 1000-entry cap; more may exist.</p>
 """)
             }
             val appConsequences = Consequences.of(app.permissions).map { it.localized(lang) }
@@ -445,7 +497,7 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
                 sb.append("""        <h4>Endpoints</h4><ul class="endpoints">${app.endpoints.joinToString("") { """<li><span class="mono">${h(it)}</span></li>""" }}</ul>
 """)
             }
-            sb.append("""        <h4>Identity</h4><div class="env"><div>uid <b>${h(app.uid)}</b></div><div>system <b>${if (app.isSystem) "yes" else "no"}</b></div><div>debuggable <b>${if (app.debuggable) "yes" else "no"}</b></div><div>installer <b>${h(app.installer ?: "unknown")}</b></div><div>shared uid <b>${h(app.sharedUid ?: "—")}</b></div></div>
+            sb.append("""        <h4>Identity</h4><div class="env"><div>uid <b>${h(app.uid)}</b></div><div>version <b>${h(app.versionName ?: "unknown")}</b></div><div>system <b>${if (app.isSystem) "yes" else "no"}</b></div><div>debuggable <b>${if (app.debuggable) "yes" else "no"}</b></div><div>installer <b>${h(app.installer ?: "unknown")}</b></div><div>shared uid <b>${h(app.sharedUid ?: "—")}</b></div></div>
       </div>
     </details>
 """)
@@ -494,6 +546,19 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
         return sb.toString()
     }
 
+    private fun shortHosts(hosts: List<String>, max: Int = 4): String {
+        if (hosts.isEmpty()) return "—"
+        val head = hosts.take(max).joinToString(", ")
+        return if (hosts.size > max) "$head … +${hosts.size - max}" else head
+    }
+
+    private fun scoreReasonsJson(app: AppEntry): String {
+        val parts = Rules.breakdown(app.permissions, app.endpoints, app.isSystem, app.debuggable)
+        return parts.entries.joinToString(prefix = "{", postfix = "}") {
+            "\"${esc(it.key)}\":${it.value}"
+        }
+    }
+
     private fun hostsByClass(app: AppEntry): Triple<List<String>, List<String>, List<String>> {
         val hosts = app.endpoints
             .mapNotNull { Exposure.hostOf(it) }
@@ -506,11 +571,15 @@ footer{border-top:1px solid var(--line);margin-top:24px;padding-top:18px;color:v
         )
     }
 
-    private fun consequenceWhy(app: AppEntry, lang: Lang): String =
-        app.permissions.joinToString(", ") { permission ->
+    private fun consequenceWhy(app: AppEntry, lang: Lang): String {
+        val items = app.permissions.map { permission ->
             val consequence = Consequences.of(listOf(permission)).firstOrNull()?.localized(lang)
             if (consequence == null) permission else "$permission ($consequence)"
-        }.ifBlank { "—" }
+        }
+        if (items.isEmpty()) return "—"
+        val head = items.take(8).joinToString(", ")
+        return if (items.size > 8) "$head … +${items.size - 8} more" else head
+    }
 
     private fun scoreHtml(score: Int): String = when {
         score >= 40 -> """<span class="badge high">$score</span>"""
