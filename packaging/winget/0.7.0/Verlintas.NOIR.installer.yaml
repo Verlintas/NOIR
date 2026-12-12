@@ -1,0 +1,16 @@
+PackageIdentifier: Verlintas.NOIR
+PackageVersion: 0.7.0
+InstallerLocale: en-US
+MinimumOSVersion: 10.0.0.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: NOIR\NOIR.exe
+    PortableCommandAlias: noir
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Verlintas/NOIR/releases/download/v0.7.0/noir-v0.7.0-Windows-portable.zip
+    InstallerSha256: 40949AFF4BCADEFE99A6AB2F7E23F02A65D6254A17B645E61DD70424EA674086
+    Scope: user
+ManifestType: installer
+ManifestVersion: 1.6.0
